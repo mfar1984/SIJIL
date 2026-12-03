@@ -116,6 +116,12 @@ class ParticipantsController extends Controller
     {
         // Validate the request. Email/IC/passport must be unique inside the
         // same event; soft-deleted rows in the Recycle Bin do not block reuse.
+        // The create form has no status field (participants added by hand are
+        // always active), so default it here rather than fail validation.
+        if (! $request->filled('status')) {
+            $request->merge(['status' => 'active']);
+        }
+
         $request->validate([
             'name' => 'required|string|max:255',
             // Email is deliberately not unique per event: one address legitimately

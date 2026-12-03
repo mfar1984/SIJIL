@@ -69,3 +69,4 @@ database.sqlite
 # surface - it gives anyone who finds the path a login prompt straight to MySQL.
 # If a server needs it, install it separately from the deployed codebase.
 /phpmyadmin/
+.env.panduan

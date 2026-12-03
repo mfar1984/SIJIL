@@ -8,20 +8,26 @@ return new class extends Migration
 {
     /**
      * Run the migrations.
+     *
+     * Sanctum's token table. Guarded so a database that already has it
+     * (created by hand or by the package migration) is left alone.
      */
     public function up(): void
     {
-        // Table already exists, skip creation to avoid duplicate error
-        // Schema::create('personal_access_tokens', function (Blueprint $table) {
-        //     $table->id();
-        //     $table->morphs('tokenable');
-        //     $table->text('name');
-        //     $table->string('token', 64)->unique();
-        //     $table->text('abilities')->nullable();
-        //     $table->timestamp('last_used_at')->nullable();
-        //     $table->timestamp('expires_at')->nullable();
-        //     $table->timestamps();
-        // });
+        if (Schema::hasTable('personal_access_tokens')) {
+            return;
+        }
+
+        Schema::create('personal_access_tokens', function (Blueprint $table) {
+            $table->id();
+            $table->morphs('tokenable');
+            $table->text('name');
+            $table->string('token', 64)->unique();
+            $table->text('abilities')->nullable();
+            $table->timestamp('last_used_at')->nullable();
+            $table->timestamp('expires_at')->nullable()->index();
+            $table->timestamps();
+        });
     }
 
     /**
@@ -29,6 +35,6 @@ return new class extends Migration
      */
     public function down(): void
     {
-        // Schema::dropIfExists('personal_access_tokens');
+        Schema::dropIfExists('personal_access_tokens');
     }
 };

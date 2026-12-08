@@ -53,12 +53,14 @@
                         <span class="material-icons-outlined text-xs mr-1">arrow_back</span>
                         Back to List
                     </a>
+                    @if(\App\Support\AccountScope::canManage(auth()->user(), $event->user_id))
                     @can('events.update')
                     <a href="{{ route('event.edit', $event->id) }}" class="bg-gradient-to-r from-yellow-500 to-yellow-400 hover:from-yellow-600 hover:to-yellow-500 text-white px-3 h-[36px] rounded shadow-sm font-medium flex items-center text-xs transition-colors duration-200 ease-in-out">
                         <span class="material-icons-outlined text-xs mr-1">edit</span>
                         Edit Event
                     </a>
                     @endcan
+                    @endif
                 </div>
             </div>
             <p class="text-xs text-gray-500 mt-1 ml-8">View detailed information about this event</p>

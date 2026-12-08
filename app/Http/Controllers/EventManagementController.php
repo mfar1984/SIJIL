@@ -54,9 +54,10 @@ class EventManagementController extends Controller
         // participant row for every event on the page.
         $query = Event::withCount('participants');
 
-        // For non-Administrator users, filter by their events
+        // Everyone but an Administrator sees their own events; a Sub Admin also
+        // sees (read-only) the events of the Organizers under it.
         if (!auth()->user()->hasRole('Administrator')) {
-            $query->where('user_id', auth()->id());
+            \App\Support\AccountScope::scope($query, auth()->user());
         }
 
         // Search functionality
@@ -321,8 +322,9 @@ class EventManagementController extends Controller
                 ->with('error', 'Event not found.');
         }
         
-        // Check if user has permission to view this event
-        if (!$this->canManage($event)) {
+        // Check if user has permission to view this event (a Sub Admin may view
+        // its Organizers' events; changing them stays with the owner)
+        if (!\App\Support\AccountScope::canView(auth()->user(), $event->user_id)) {
             return redirect()->route('event.management')
                 ->with('error', 'You do not have permission to view this event.');
         }

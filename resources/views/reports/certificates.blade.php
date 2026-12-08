@@ -206,6 +206,7 @@
                                             </a>
                                         @endif
 
+                                        @if(\App\Support\AccountScope::canManage(auth()->user(), $certificate->event?->user_id))
                                         @can('certificate_reports.send')
                                             @if($certificate->participant->email ?? null)
                                                 <button type="button"
@@ -226,6 +227,7 @@
                                                 </button>
                                             </form>
                                         @endcan
+                                        @endif
                                     </div>
                                 </td>
                             </tr>

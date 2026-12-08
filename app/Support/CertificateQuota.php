@@ -68,8 +68,37 @@ class CertificateQuota
     /**
      * The number of certificates the account may generate per period, or null
      * for unlimited.
+     *
+     * An Organizer under a Sub Administrator has exactly its allocation
+     * (certificate_quota_override). A Sub Administrator keeps what it has not
+     * allocated (see SubAdminPool).
      */
     public static function limit(User $user): ?int
+    {
+        if (AccountScope::isManaged($user)) {
+            $parent = AccountScope::parentOf($user);
+
+            if ($parent && static::baseLimit($parent) === null) {
+                return $user->certificate_quota_override === null ? null : (int) $user->certificate_quota_override;
+            }
+
+            return (int) ($user->certificate_quota_override ?? 0);
+        }
+
+        $base = static::baseLimit($user);
+
+        if ($base !== null && AccountScope::isSubAdmin($user)) {
+            return max(0, $base - SubAdminPool::allocated($user));
+        }
+
+        return $base;
+    }
+
+    /**
+     * What the Administrator gave the account: the package quota, or the
+     * per-account override, plus the bonus. Null for unlimited.
+     */
+    public static function baseLimit(User $user): ?int
     {
         try {
             if ($user->hasRole('Administrator')) {
@@ -99,6 +128,11 @@ class CertificateQuota
      */
     public static function period(User $user): array
     {
+        // An Organizer under a Sub Administrator runs on the Sub Administrator's period.
+        if (AccountScope::isManaged($user) && ($parent = AccountScope::parentOf($user))) {
+            return static::period($parent);
+        }
+
         $start = $user->package_started_at;
         $end = $user->package_expires_at;
 
@@ -302,8 +336,14 @@ class CertificateQuota
     {
         $bonus = max(0, $bonus);
 
+        // An Organizer under a Sub Administrator has an allocation instead
+        // (SubAdminPool::setAllocation), never an override and bonus of its own.
+        if (AccountScope::isManaged($user)) {
+            return false;
+        }
+
         try {
-            if (! $user->hasRole('Organizer')) {
+            if (! $user->hasRole('Organizer') && ! $user->hasRole(AccountScope::SUB_ADMIN)) {
                 $override = null;
                 $bonus = 0;
             }

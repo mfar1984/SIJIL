@@ -83,7 +83,9 @@ class ReportsStatisticsController extends Controller
             'coverageByEvent' => $this->coverageByEvent($eventIds),
             'organizers' => auth()->user()->hasRole('Administrator')
                 ? User::whereIn('id', Event::distinct()->pluck('user_id'))->orderBy('name')->get(['id', 'name'])
-                : collect(),
+                : (\App\Support\AccountScope::isSubAdmin(auth()->user())
+                    ? User::whereIn('id', \App\Support\AccountScope::visibleOwnerIds(auth()->user()))->orderBy('name')->get(['id', 'name'])
+                    : collect()),
             'statuses' => Event::whereIn('id', $eventIds)->distinct()->pluck('status')->filter()->sort()->values(),
             'rangeLabel' => $rangeLabel,
             'sort' => $sort,
@@ -136,7 +138,13 @@ class ReportsStatisticsController extends Controller
         $query = Event::query();
 
         if (! auth()->user()->hasRole('Administrator')) {
-            $query->where('user_id', auth()->id());
+            // A Sub Admin sees its own events and its Organizers' events, and may
+            // narrow them to one of those accounts.
+            \App\Support\AccountScope::scope($query, auth()->user());
+
+            if ($request->filled('organizer') && \App\Support\AccountScope::isSubAdmin(auth()->user())) {
+                $query->where('user_id', $request->organizer);
+            }
         } elseif ($request->filled('organizer')) {
             // The controller always read this parameter; the page never offered a
             // control for it, so the filter was unreachable.

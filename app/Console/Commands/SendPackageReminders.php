@@ -35,6 +35,8 @@ class SendPackageReminders extends Command
         $users = User::whereNotNull('package_expires_at')
             ->where('package_expires_at', '<=', $now->copy()->addDays(7))
             ->whereHas('roles', fn ($q) => $q->where('name', 'Organizer'))
+            // Organizers under a Sub Administrator are renewed with it.
+            ->whereNull('parent_id')
             ->whereDoesntHave('roles', fn ($q) => $q->where('name', 'Administrator'))
             ->where(fn ($q) => $q->whereNull('status')->orWhere('status', 'active'))
             ->orderBy('package_expires_at')

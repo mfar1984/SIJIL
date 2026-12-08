@@ -156,12 +156,14 @@
                                     @endif
                                 </td>
                                 <td class="py-3 px-4">
+                                    @php($ownRow = \App\Support\AccountScope::canManage(auth()->user(), $participant->event?->user_id))
                                     <div class="flex justify-center space-x-2">
                                         @can('participants.read')
                                         <a href="{{ route('participants.show', $participant->id) }}" class="p-1 bg-blue-50 rounded hover:bg-blue-100 border border-blue-100" title="View">
                                             <span class="material-icons-outlined text-primary-DEFAULT text-xs">visibility</span>
                                         </a>
                                         @endcan
+                                        @if($ownRow)
                                         @can('participants.update')
                                         <a href="{{ route('participants.edit', $participant->id) }}" class="p-1 bg-yellow-50 rounded hover:bg-yellow-100 border border-yellow-100" title="Edit">
                                             <span class="material-icons-outlined text-yellow-600 text-xs">edit</span>
@@ -176,6 +178,7 @@
                                             </button>
                                         </form>
                                         @endcan
+                                        @endif
                                     </div>
                                 </td>
                             </tr>

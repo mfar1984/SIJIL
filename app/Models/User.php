@@ -103,7 +103,41 @@ class User extends Authenticatable
             'certificate_quota_bonus' => 'integer',
             'certificate_quota_80_sent_at' => 'datetime',
             'certificate_quota_100_sent_at' => 'datetime',
+            // Sub Administrator support. parent_id and password_must_change are
+            // not fillable: only User Management writes them, through forceFill().
+            'parent_id' => 'integer',
+            'password_must_change' => 'boolean',
         ];
+    }
+
+    protected static function booted(): void
+    {
+        // Any new password the holder sets clears a temporary one. The flag is
+        // only kept when the same save sets it (a temporary password itself).
+        static::saving(function (User $user) {
+            if (array_key_exists('password_must_change', $user->getAttributes())
+                && $user->isDirty('password')
+                && ! $user->isDirty('password_must_change')
+                && $user->password_must_change) {
+                $user->password_must_change = false;
+            }
+        });
+    }
+
+    /**
+     * The Sub Administrator this Organizer belongs to, if any.
+     */
+    public function parent()
+    {
+        return $this->belongsTo(User::class, 'parent_id')->withTrashed();
+    }
+
+    /**
+     * The Organizer accounts under this Sub Administrator.
+     */
+    public function children()
+    {
+        return $this->hasMany(User::class, 'parent_id');
     }
 
     /**

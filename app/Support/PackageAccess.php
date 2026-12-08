@@ -45,11 +45,33 @@ class PackageAccess
             return false;
         }
 
-        if ($expires === null || $expires->gt(now())) {
-            return false;
+        if ($expires !== null && $expires->lte(now()) && ! $user->hasRole('Administrator')) {
+            return true;
         }
 
-        return ! $user->hasRole('Administrator');
+        // An Organizer under a Sub Administrator stops when the Sub
+        // Administrator does, whatever its own copy of the dates says.
+        $parent = static::parent($user);
+
+        return $parent !== null && static::isExpired($parent);
+    }
+
+    /**
+     * The Sub Administrator an Organizer belongs to (one level only).
+     */
+    private static function parent(User $user): ?User
+    {
+        try {
+            if (empty($user->parent_id)) {
+                return null;
+            }
+
+            $parent = User::withTrashed()->select('id', 'name', 'package_expires_at')->find($user->parent_id);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return $parent;
     }
 
     public static function ownerExpired(?int $userId): bool
@@ -59,7 +81,7 @@ class PackageAccess
         }
 
         if (! array_key_exists($userId, static::$owners)) {
-            $owner = User::withTrashed()->select('id', 'package_expires_at')->find($userId);
+            $owner = User::withTrashed()->select('id', 'package_expires_at', 'parent_id')->find($userId);
             static::$owners[$userId] = static::isExpired($owner);
         }
 
@@ -73,6 +95,13 @@ class PackageAccess
 
     public static function message(User $user): string
     {
+        $parent = static::parent($user);
+
+        if ($parent && static::isExpired($parent)) {
+            return 'The e-Certificate package of '.$parent->name.', who manages your account, expired on '
+                .SystemSettings::date($parent->package_expires_at).'. Contact them to renew it.';
+        }
+
         return 'Your e-Certificate package expired on '.SystemSettings::date($user->package_expires_at)
             .'. Renew it at '.config('payments.pricing_url').' to continue.';
     }

@@ -172,6 +172,7 @@
                                         <a href="{{ asset('storage/' . $certificate->pdf_file) }}" download class="p-1 bg-green-50 rounded hover:bg-green-100 border border-green-100" title="Download">
                                             <span class="material-icons-outlined text-green-600 text-xs">download</span>
                                         </a>
+                                        @if(\App\Support\AccountScope::canManage(auth()->user(), $certificate->event?->user_id))
                                         @can('certificates.delete')
                                         @if(!empty($isAdmin))
                                         {{-- Administrators choose whether the deleted certificate's quota goes back to the organiser. --}}
@@ -189,6 +190,7 @@
                                         </form>
                                         @endif
                                         @endcan
+                                        @endif
                                     </div>
                                 </td>
                             </tr>

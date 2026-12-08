@@ -30,6 +30,19 @@ class OrganizerGuide
     /** Pages of the manual that come before the personal pages. */
     private const INSERT_AFTER = 2;
 
+    /**
+     * Printed page numbers in resources/manuals/buku-panduan-penganjur.pdf that the
+     * personal pages point to. Check them whenever the manual is rebuilt.
+     */
+    private const PAGE = [
+        'map' => 7,        // Bab 2 Peta Pantas
+        'login' => 8,      // Bab 3 Log Masuk Kali Pertama
+        'delivery' => 13,  // Bab 4 Tetapan E-mel dan SMS
+        'quota' => 47,     // 9.6 Kuota sijil
+        'contacts' => 68,  // Lampiran D Maklumat Hubungan
+        'sub_admin' => 70, // Lampiran F Sub Admin
+    ];
+
     private const NAVY = [21, 58, 96];
 
     private const GOLD = [183, 121, 31];
@@ -161,11 +174,11 @@ class OrganizerGuide
 
         $y = $this->heading($y + 5, 'Langkah pertama');
         $steps = [
-            'Buka '.$this->portalUrl().' dalam pelayar komputer, kemudian klik Log In (Bab 3, m/s 8).',
+            'Buka '.$this->portalUrl().' dalam pelayar komputer, kemudian klik Log In (Bab 3, m/s '.self::PAGE['login'].').',
             'Masukkan nama pengguna dan kata laluan sementara seperti dalam jadual di atas.',
             'Tetapkan kata laluan baharu yang hanya anda tahu apabila diminta, kemudian lengkapkan profil dan maklumat organisasi (Bab 3).',
-            'Sediakan tetapan e-mel supaya sijil boleh dihantar kepada peserta (Bab 4, m/s 12).',
-            'Ikut Peta Pantas (Bab 2, m/s 7) untuk mencipta acara pertama anda, dari templat sijil hingga sijil dihantar.',
+            'Sediakan tetapan e-mel supaya sijil boleh dihantar kepada peserta (Bab 4, m/s '.self::PAGE['delivery'].').',
+            'Ikut Peta Pantas (Bab 2, m/s '.self::PAGE['map'].') untuk mencipta acara pertama anda, dari templat sijil hingga sijil dihantar.',
         ];
         $y = $this->steps($y, $steps);
 
@@ -174,7 +187,7 @@ class OrganizerGuide
         $y = $this->table($y, ['Perkara', 'Hubungi'], [
             ['Terlupa kata laluan, akaun disekat atau perlu ditukar maklumat', $contact],
             ['Menambah kuota sijil atau melanjutkan tempoh akaun', $contact],
-            ['Masalah teknikal sistem atau pertanyaan cara penggunaan', 'Helpdesk dalam sistem (Bab 10) atau Lampiran D, m/s 67'],
+            ['Masalah teknikal sistem atau pertanyaan cara penggunaan', 'Helpdesk dalam sistem (Bab 10) atau Lampiran D, m/s '.self::PAGE['contacts']],
         ], [95, 79]);
 
         $this->footer('i');
@@ -371,7 +384,7 @@ class OrganizerGuide
         $pdf->SetTextColor(33, 37, 41);
         $pdf->setCellHeightRatio(1.45);
         $pdf->SetXY(18, $y);
-        $pdf->MultiCell(174, 4, $text, 0, 'J');
+        $pdf->MultiCell(174, 4, $text, 0, 'L');
         $pdf->setCellHeightRatio(1.25);
 
         return $pdf->GetY();
@@ -618,15 +631,18 @@ class OrganizerGuide
         $summary = CertificateQuota::summary($this->user);
 
         if (! $summary && ! AccountScope::isSubAdmin($this->user)) {
-            return 'Akaun anda tidak mempunyai had bilangan sijil pada masa ini. Jika had ditetapkan kemudian, baki kuota akan dipaparkan di bar sisi sistem (Bab 9.6, m/s 46).';
+            return 'Akaun anda tidak mempunyai had bilangan sijil pada masa ini. Jika had ditetapkan kemudian, baki kuota akan dipaparkan di bar sisi sistem (Bab 9.6, m/s '.self::PAGE['quota'].').';
         }
 
         $who = $this->manager ? $this->manager->name.', Sub Admin yang menguruskan akaun anda' : 'pentadbir sistem';
 
         return 'Setiap sijil yang dijana untuk acara anda dikira dalam kuota, termasuk sijil yang kemudiannya dipadam ke Recycle Bin. '
             .'Baki kuota dipaparkan di bar sisi sistem. Apabila kuota habis, pendaftaran peserta tetap diterima tetapi sijil mereka disenaraikan sebagai Waiting for quota '
-            .'dan akan dijana serta dihantar secara automatik sebaik sahaja kuota ditambah (Bab 9.6, m/s 46). '
-            .'Kuota ditetapkan oleh '.$who.'. Hubungi mereka jika anda menjangka memerlukan lebih banyak sijil; kuota yang tidak digunakan boleh dipindahkan semula oleh mereka.';
+            .'dan akan dijana serta dihantar secara automatik sebaik sahaja kuota ditambah (Bab 9.6, m/s '.self::PAGE['quota'].'). '
+            .(AccountScope::isSubAdmin($this->user)
+                ? 'Kuota ditetapkan oleh pentadbir sistem. Cara membahagikan kuota kepada akaun penganjur di bawah anda diterangkan dalam Lampiran F, m/s '.self::PAGE['sub_admin'].'.'
+                : 'Kuota ditetapkan oleh '.$who.'. Hubungi mereka jika anda menjangka memerlukan lebih banyak sijil'
+                    .($this->manager ? '; kuota yang tidak digunakan boleh dipindahkan semula oleh mereka (Lampiran F, m/s '.self::PAGE['sub_admin'].').' : '.'));
     }
 
     private function date(?CarbonInterface $date): string

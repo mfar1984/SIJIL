@@ -200,7 +200,7 @@
                                     @if($isSubAdmin)
                                         {{-- The Sub Admin sees the allocation; the dates are its own. --}}
                                     @elseif($user->package_expires_at)
-                                        <span class="whitespace-nowrap">{{ $user->package?->name ?? 'Package' }} · {{ \App\Support\SystemSettings::date($user->package_expires_at) }}</span>
+                                        <span>{{ $user->package?->name ?? 'Package' }}</span> <span class="whitespace-nowrap">· {{ \App\Support\SystemSettings::date($user->package_expires_at) }}</span>
                                         @if($user->package_expires_at->lte(now()))
                                             <span class="ml-1 bg-red-100 text-red-700 px-2 py-0.5 rounded-full text-[11px]">Expired</span>
                                         @elseif($user->package_expires_at->lte(now()->addDays(7)))

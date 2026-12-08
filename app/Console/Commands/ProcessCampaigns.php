@@ -292,7 +292,8 @@ class ProcessCampaigns extends Command
                 // Add tracking pixel for open rate tracking
                 $recipientData = base64_encode(json_encode([
                     'email' => $recipient['email'],
-                    'participant_id' => $recipient['participant_id'] ?? null
+                    'participant_id' => $recipient['participant_id'] ?? null,
+                    'src' => 'campaign',
                 ]));
                 
                 // Replace all links with tracking links

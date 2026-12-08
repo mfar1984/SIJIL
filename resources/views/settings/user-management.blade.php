@@ -126,6 +126,12 @@
                                     @else
                                         <span class="text-gray-600">Permanent</span>
                                     @endif
+                                    @php($rowQuota = \App\Support\CertificateQuota::summary($user))
+                                    @if($rowQuota)
+                                        <div class="text-[11px] mt-0.5 {{ $rowQuota['remaining'] === 0 ? 'text-red-600' : ($rowQuota['percent'] >= 80 ? 'text-amber-700' : 'text-gray-500') }}">
+                                            Certificates {{ number_format($rowQuota['used']) }}/{{ number_format($rowQuota['limit']) }}@if($rowQuota['pending'] > 0), {{ number_format($rowQuota['pending']) }} waiting @endif
+                                        </div>
+                                    @endif
                                 </td>
                                 <td class="py-3 px-4">{{ $user->created_at instanceof \DateTime ? $user->created_at->format('d M Y - H:i:s') : ($user->created_at ?? 'N/A') }}</td>
                                 <td class="py-3 px-4">{{ $user->last_login_at instanceof \DateTime ? $user->last_login_at->format('d M Y - H:i:s') : ($user->last_login_at ?? 'Never') }}</td>

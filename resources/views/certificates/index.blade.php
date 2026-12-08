@@ -7,7 +7,7 @@
 
     <x-slot name="title">Manage Certificates</x-slot>
 
-    <div class="bg-white rounded shadow-md border border-gray-300" x-data="{ activeTab: '{{ $activeTab ?? 'verified' }}' }">
+    <div class="bg-white rounded shadow-md border border-gray-300" x-data="{ activeTab: '{{ $activeTab ?? 'verified' }}', del: { open: false, action: '', number: '', refund: false } }">
         <div class="p-6 border-b border-gray-200">
             <div class="flex justify-between items-start">
                 <div>
@@ -88,6 +88,17 @@
                 @endif
             </form>
 
+            @if(!empty($quota))
+                <div class="mb-4 p-3 rounded border text-xs flex flex-wrap items-center gap-x-4 gap-y-1 {{ $quota['remaining'] === 0 ? 'bg-red-50 border-red-200 text-red-800' : ($quota['percent'] >= 80 ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-blue-50 border-blue-200 text-blue-800') }}">
+                    <span><span class="font-medium">Certificate quota:</span> {{ number_format($quota['used']) }} of {{ number_format($quota['limit']) }} used, {{ number_format($quota['remaining']) }} remaining until {{ \App\Support\SystemSettings::date($quota['end']) }}.</span>
+                    @if($quota['pending'] > 0)
+                        <span>{{ number_format($quota['pending']) }} waiting for quota.</span>
+                    @endif
+                    @if($quota['remaining'] === 0)
+                        <span>Upgrade your package or contact the administrator to continue generating certificates.</span>
+                    @endif
+                </div>
+            @endif
             <!-- Success Message -->
             @if(session('success'))
                 <div class="bg-green-100 border border-green-400 text-green-700 px-4 py-3 rounded mb-4 text-xs">
@@ -162,13 +173,21 @@
                                             <span class="material-icons-outlined text-green-600 text-xs">download</span>
                                         </a>
                                         @can('certificates.delete')
-                                        <form method="POST" action="{{ route('certificates.destroy', $certificate->id) }}" onsubmit="return confirm('Are you sure you want to delete this certificate?')" class="inline-block">
+                                        @if(!empty($isAdmin))
+                                        {{-- Administrators choose whether the deleted certificate's quota goes back to the organiser. --}}
+                                        <button type="button" class="p-1 bg-red-50 rounded hover:bg-red-100 border border-red-100" title="Delete"
+                                                @click="del = { open: true, action: '{{ route('certificates.destroy', $certificate->id) }}', number: @js($certificate->certificate_number), refund: false }">
+                                            <span class="material-icons-outlined text-red-600 text-xs">delete</span>
+                                        </button>
+                                        @else
+                                        <form method="POST" action="{{ route('certificates.destroy', $certificate->id) }}" onsubmit="return confirm('Delete this certificate? It still counts against your certificate quota.')" class="inline-block">
                                             @csrf
                                             @method('DELETE')
                                             <button type="submit" class="p-1 bg-red-50 rounded hover:bg-red-100 border border-red-100" title="Delete">
                                                 <span class="material-icons-outlined text-red-600 text-xs">delete</span>
                                             </button>
                                         </form>
+                                        @endif
                                         @endcan
                                     </div>
                                 </td>
@@ -196,7 +215,94 @@
                     {{ $certificates->appends(request()->query())->links('components.pagination-modern') }}
                 </div>
             </div>
+
+            {{-- Certificates waiting for quota: requested while the organiser's
+                 quota was used up. Nothing was generated or emailed for them;
+                 they are issued automatically, oldest first, when the quota grows. --}}
+            @if(($pendingTotal ?? 0) > 0)
+                <div class="mt-6 border border-amber-200 rounded" x-data="{ openPending: false }">
+                    <button type="button" class="w-full flex items-center justify-between px-4 py-3 bg-amber-50 text-left" @click="openPending = !openPending">
+                        <span class="text-xs font-semibold text-amber-900 flex items-center">
+                            <span class="material-icons-outlined text-sm mr-2">hourglass_top</span>
+                            Waiting for quota ({{ number_format($pendingTotal) }})
+                        </span>
+                        <span class="text-[11px] text-amber-800">These participants will receive their certificate automatically when the quota increases. Click to {{ '' }}<span x-text="openPending ? 'hide' : 'show'"></span>.</span>
+                    </button>
+                    <div x-show="openPending" x-cloak class="overflow-x-auto">
+                        <table class="min-w-full border-collapse">
+                            <thead>
+                                <tr class="bg-gray-50 text-gray-600 text-[11px] uppercase">
+                                    <th class="py-2 px-4 text-left">Requested</th>
+                                    @if(!empty($isAdmin))<th class="py-2 px-4 text-left">Organiser</th>@endif
+                                    <th class="py-2 px-4 text-left">Event</th>
+                                    <th class="py-2 px-4 text-left">Participant</th>
+                                    <th class="py-2 px-4 text-left">Source</th>
+                                    <th class="py-2 px-4 text-center">Action</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-gray-100">
+                                @foreach($pending as $row)
+                                    <tr class="text-xs hover:bg-gray-50">
+                                        <td class="py-2 px-4 whitespace-nowrap">{{ $row->created_at?->format('d M Y, H:i') }}</td>
+                                        @if(!empty($isAdmin))<td class="py-2 px-4">{{ $row->user?->name ?? '—' }}</td>@endif
+                                        <td class="py-2 px-4">{{ $row->event?->name ?? '—' }}</td>
+                                        <td class="py-2 px-4">{{ $row->participant?->name ?? '—' }}</td>
+                                        <td class="py-2 px-4">{{ $row->source === 'auto' ? 'Auto on registration' : 'Generate screen' }}</td>
+                                        <td class="py-2 px-4 text-center">
+                                            @can('certificates.delete')
+                                            <form method="POST" action="{{ route('certificates.pending.cancel', $row->id) }}" onsubmit="return confirm('Cancel this waiting certificate request? The participant will not receive a certificate unless requested again.')" class="inline-block">
+                                                @csrf
+                                                @method('DELETE')
+                                                <button type="submit" class="p-1 bg-gray-50 rounded hover:bg-gray-100 border border-gray-200" title="Cancel request">
+                                                    <span class="material-icons-outlined text-gray-600 text-xs">close</span>
+                                                </button>
+                                            </form>
+                                            @endcan
+                                        </td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                        @if($pendingTotal > $pending->count())
+                            <p class="px-4 py-2 text-[11px] text-gray-500">Showing the oldest {{ $pending->count() }} of {{ number_format($pendingTotal) }}.</p>
+                        @endif
+                    </div>
+                </div>
+            @endif
         </div>
+
+        @if(!empty($isAdmin))
+        {{-- Administrator delete dialog: optional "return quota" with a reason. --}}
+        <div x-show="del.open" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" @keydown.escape.window="del.open = false">
+            <div class="bg-white rounded shadow-lg w-full max-w-md" @click.away="del.open = false">
+                <form method="POST" :action="del.action">
+                    @csrf
+                    @method('DELETE')
+                    <div class="px-5 py-4 border-b border-gray-200">
+                        <h2 class="text-sm font-semibold text-gray-800">Delete certificate</h2>
+                        <p class="text-xs text-gray-500 mt-1">Certificate <span class="font-mono" x-text="del.number"></span> will move to the Recycle Bin.</p>
+                    </div>
+                    <div class="px-5 py-4 space-y-3 text-xs text-gray-700">
+                        <p>A deleted certificate still counts against the organiser's certificate quota, because the PDF was generated. Return the quota only when the certificate was issued by mistake.</p>
+                        <label class="flex items-start gap-2">
+                            <input type="checkbox" name="refund_quota" value="1" x-model="del.refund" class="mt-0.5 rounded border-gray-300 text-primary-DEFAULT focus:ring-primary-light h-4 w-4">
+                            <span>Return this certificate's quota to the organiser</span>
+                        </label>
+                        <div x-show="del.refund">
+                            <label for="refund_reason" class="block font-medium mb-1">Reason (recorded in the Activity Log)</label>
+                            <textarea name="refund_reason" id="refund_reason" rows="2" maxlength="255" :required="del.refund"
+                                      class="w-full text-xs border-gray-300 rounded px-3 py-2 focus:border-primary-light focus:ring focus:ring-primary-light focus:ring-opacity-50"
+                                      placeholder="e.g. wrong participant name, regenerated at the organiser's request"></textarea>
+                        </div>
+                    </div>
+                    <div class="px-5 py-3 border-t border-gray-200 flex justify-end gap-2">
+                        <button type="button" class="px-3 h-8 text-xs rounded border border-gray-300 text-gray-700 hover:bg-gray-50" @click="del.open = false">Cancel</button>
+                        <button type="submit" class="px-3 h-8 text-xs rounded bg-red-600 hover:bg-red-700 text-white font-medium">Delete</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+        @endif
     </div>
     
     <script>

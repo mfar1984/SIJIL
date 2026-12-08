@@ -54,6 +54,9 @@ class Certificate extends Model
         'pdf_file',
         'generated_at',
         'generated_by',
+        'quota_refunded_at',
+        'quota_refunded_by',
+        'quota_refund_reason',
     ];
 
     /**
@@ -63,7 +66,17 @@ class Certificate extends Model
      */
     protected $casts = [
         'generated_at' => 'datetime',
+        'quota_refunded_at' => 'datetime',
     ];
+
+    /**
+     * Certificates that still count against the organizer's quota: every row,
+     * in the Recycle Bin or not, unless an administrator handed the quota back.
+     */
+    public function scopeCountsTowardsQuota(\Illuminate\Database\Eloquent\Builder $query): \Illuminate\Database\Eloquent\Builder
+    {
+        return $query->withTrashed()->whereNull('quota_refunded_at');
+    }
 
     /**
      * Get the event that the certificate belongs to.
@@ -95,6 +108,14 @@ class Certificate extends Model
     public function generator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'generated_by');
+    }
+
+    /**
+     * The administrator who returned this certificate's quota, if any.
+     */
+    public function quotaRefunder(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'quota_refunded_by');
     }
 
     /**

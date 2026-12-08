@@ -514,6 +514,9 @@ class UserManagementController extends Controller
             }],
             'package_started_at' => ['nullable', 'required_with:package_id', 'date_format:Y-m-d'],
             'package_expires_at' => ['nullable', 'required_with:package_id', 'date_format:Y-m-d', 'after_or_equal:package_started_at'],
+            // Certificate quota (Organizers only). Blank override = use the package's quota.
+            'certificate_quota_override' => ['nullable', 'integer', 'min:0', 'max:1000000'],
+            'certificate_quota_bonus' => ['nullable', 'integer', 'min:0', 'max:1000000'],
         ];
     }
 
@@ -530,5 +533,18 @@ class UserManagementController extends Controller
         $end = $package ? Carbon::createFromFormat('Y-m-d', $request->input('package_expires_at'), $timezone) : null;
 
         PackageAssignment::apply($user, $package, $start, $end, Auth::user());
+
+        // Certificate quota override and bonus. Only written when changed; a
+        // larger quota issues certificates that were waiting for it.
+        $changed = \App\Support\CertificateQuota::assign(
+            $user,
+            $request->filled('certificate_quota_override') ? (int) $request->input('certificate_quota_override') : null,
+            (int) $request->input('certificate_quota_bonus', 0),
+            Auth::user()
+        );
+
+        if ($changed) {
+            \App\Services\PendingCertificateReleaser::afterQuotaIncrease($user, 'quota changed by administrator');
+        }
     }
 }

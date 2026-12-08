@@ -92,6 +92,12 @@ class RecycleBinController extends Controller
             );
         }
 
+        // A restored certificate is a generated certificate again, so any quota
+        // an administrator returned on delete is taken back.
+        if ($model instanceof \App\Models\Certificate) {
+            \App\Support\CertificateQuota::undoRefund($model);
+        }
+
         activity('recycle_bin')
             ->performedOn($model)
             ->withProperties(['type' => $type])

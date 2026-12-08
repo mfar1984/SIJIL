@@ -233,6 +233,10 @@ class OrderFulfilment
                 'package-renewed:'.$order->reference
             );
         }
+
+        // The new period brings new certificate quota: issue what was waiting.
+        \App\Support\CertificateQuota::flush($user->id);
+        \App\Services\PendingCertificateReleaser::afterQuotaIncrease($user, 'package purchased: '.$order->reference);
     }
 
     /**

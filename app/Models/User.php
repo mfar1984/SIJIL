@@ -97,6 +97,12 @@ class User extends Authenticatable
             'package_reminder_7d_sent_at' => 'datetime',
             'package_reminder_1d_sent_at' => 'datetime',
             'package_expired_logged_at' => 'datetime',
+            // Certificate quota columns (see App\Support\CertificateQuota). Also
+            // written only through forceFill().
+            'certificate_quota_override' => 'integer',
+            'certificate_quota_bonus' => 'integer',
+            'certificate_quota_80_sent_at' => 'datetime',
+            'certificate_quota_100_sent_at' => 'datetime',
         ];
     }
 

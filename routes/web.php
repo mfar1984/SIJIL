@@ -355,6 +355,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('/api/certificates/participants', [App\Http\Controllers\CertificateController::class, 'getParticipants'])
         ->middleware(['throttle:api', PermissionMiddleware::class.':certificates.create'])
         ->name('api.certificates.participants');
+    Route::delete('/certificates/pending/{pending}', [App\Http\Controllers\CertificateController::class, 'cancelPending'])
+        ->middleware(PermissionMiddleware::class.':certificates.delete')
+        ->name('certificates.pending.cancel');
     Route::delete('/certificates/{certificate}', [App\Http\Controllers\CertificateController::class, 'destroy'])
         ->middleware(PermissionMiddleware::class.':certificates.delete')
         ->name('certificates.destroy');

@@ -11,6 +11,31 @@
         </a>
     </div>
 
+    {{-- Certificate quota of the signed-in Organizer. Nothing for unlimited
+         accounts and Administrators (CertificateQuota::summary returns null). --}}
+    @php($sidebarQuota = \App\Support\CertificateQuota::summary(auth()->user()))
+    @if($sidebarQuota)
+        @php($quotaTone = $sidebarQuota['remaining'] === 0 ? 'red' : ($sidebarQuota['percent'] >= 80 ? 'amber' : 'emerald'))
+        <li class="px-4 pb-2">
+            <a href="{{ route('certificates.index') }}" class="block rounded border px-3 py-2 text-[11px] leading-snug
+                {{ $quotaTone === 'red' ? 'border-red-200 bg-red-50 text-red-800' : ($quotaTone === 'amber' ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-gray-200 bg-gray-50 text-gray-700') }}">
+                <div class="flex items-center justify-between font-medium">
+                    <span>Certificates</span>
+                    <span>{{ number_format($sidebarQuota['used']) }} / {{ number_format($sidebarQuota['limit']) }}</span>
+                </div>
+                <div class="mt-1 h-1.5 w-full rounded bg-white/70 overflow-hidden">
+                    <div class="h-full rounded {{ $quotaTone === 'red' ? 'bg-red-500' : ($quotaTone === 'amber' ? 'bg-amber-500' : 'bg-emerald-500') }}" style="width: {{ $sidebarQuota['percent'] }}%"></div>
+                </div>
+                <div class="mt-1 flex items-center justify-between">
+                    <span>until {{ \App\Support\SystemSettings::date($sidebarQuota['end']) }}</span>
+                    @if($sidebarQuota['pending'] > 0)
+                        <span>{{ number_format($sidebarQuota['pending']) }} waiting</span>
+                    @endif
+                </div>
+            </a>
+        </li>
+    @endif
+
     @if(auth()->user()->can('events.read') || auth()->user()->can('participants.read') || auth()->user()->can('attendance_management.read') || auth()->user()->can('attendance.read') || auth()->user()->can('archives.read') || auth()->user()->can('certificates.read') || auth()->user()->can('certificates.create') || auth()->user()->can('templates.read'))
     <p class="sidebar-group-label">Event Operations</p>
     @endif

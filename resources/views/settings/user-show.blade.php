@@ -431,6 +431,20 @@
                                     'Package Source' => ['purchase' => 'Bought online', 'admin' => 'Assigned by an administrator'][$user->package_source] ?? '—',
                                 ]
                                 : ['Package' => 'Permanent (no expiry)'];
+                            $quota = \App\Support\CertificateQuota::summary($user);
+                            if ($quota) {
+                                $packageRows['Certificate Quota'] = number_format($quota['used']).' of '.number_format($quota['limit']).' used'
+                                    .($quota['pending'] > 0 ? ', '.number_format($quota['pending']).' waiting for quota' : '')
+                                    .' (period ends '.\App\Support\SystemSettings::date($quota['end']).')';
+                                if ($user->certificate_quota_override !== null || (int) $user->certificate_quota_bonus > 0) {
+                                    $packageRows['Quota Source'] = ($user->certificate_quota_override !== null
+                                            ? 'Override '.number_format($user->certificate_quota_override)
+                                            : 'Package '.number_format((int) ($user->package?->certificate_quota ?? 0)))
+                                        .((int) $user->certificate_quota_bonus > 0 ? ' + bonus '.number_format($user->certificate_quota_bonus) : '');
+                                }
+                            } elseif ($user->hasRole('Organizer')) {
+                                $packageRows['Certificate Quota'] = 'Unlimited';
+                            }
                         @endphp
                         @foreach($packageRows as $label => $value)
                             <div class="flex flex-col md:flex-row md:items-center gap-3">

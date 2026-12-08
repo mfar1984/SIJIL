@@ -131,6 +131,11 @@ class PackageAssignment
         }
 
         $user->unsetRelation('package');
+
+        // A new package or period may mean more certificate quota: issue what
+        // was waiting for it (a bounded batch; the hourly command does the rest).
+        CertificateQuota::flush($user->id);
+        \App\Services\PendingCertificateReleaser::afterQuotaIncrease($user, 'package changed by administrator');
     }
 
     /**

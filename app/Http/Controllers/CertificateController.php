@@ -110,13 +110,56 @@ class CertificateController extends Controller
         }
 
         $templates = CertificateTemplate::orderBy('name')->get();
+
+        // Quota balance of the signed-in Organizer (null: unlimited or admin)
+        // and the certificates waiting for quota in this user's scope.
+        $isAdmin = auth()->user()->hasRole('Administrator');
+        $quota = \App\Support\CertificateQuota::summary(auth()->user());
+        $pending = \App\Models\PendingCertificate::waiting()
+            ->with(['event', 'participant', 'user'])
+            ->when(! $isAdmin, fn ($q) => $q->where('user_id', auth()->id()))
+            ->orderBy('id')
+            ->limit(200)
+            ->get();
+        $pendingTotal = \App\Models\PendingCertificate::waiting()
+            ->when(! $isAdmin, fn ($q) => $q->where('user_id', auth()->id()))
+            ->count();
         
         return view('certificates.index', [
             'events' => $events,
             'templates' => $templates,
             'certificates' => $certificates,
-            'activeTab' => $tab
+            'activeTab' => $tab,
+            'quota' => $quota,
+            'pending' => $pending,
+            'pendingTotal' => $pendingTotal,
+            'isAdmin' => $isAdmin,
         ]);
+    }
+
+    /**
+     * Drop a certificate request that is waiting for quota. Nothing was
+     * generated for it, so nothing else changes.
+     */
+    public function cancelPending(Request $request, \App\Models\PendingCertificate $pending)
+    {
+        if (! auth()->user()->hasRole('Administrator') && (int) $pending->user_id !== (int) auth()->id()) {
+            return back()->with('error', 'Unauthorized to cancel this request');
+        }
+
+        if ($pending->status !== \App\Models\PendingCertificate::WAITING) {
+            return back()->with('error', 'This request is no longer waiting.');
+        }
+
+        $pending->update([
+            'status' => \App\Models\PendingCertificate::CANCELLED,
+            'cancelled_at' => now(),
+            'cancel_reason' => 'Cancelled by '.(auth()->user()->hasRole('Administrator') ? 'administrator' : 'organiser'),
+        ]);
+
+        \App\Support\CertificateQuota::flush((int) $pending->user_id);
+
+        return back()->with('success', 'Waiting certificate request cancelled.');
     }
     
     /**
@@ -126,14 +169,25 @@ class CertificateController extends Controller
     {
         // Get events based on user role
         if (auth()->user()->hasRole('Administrator')) {
-            $events = Event::orderBy('start_date')->get(['id', 'name']);
+            $events = Event::orderBy('start_date')->get(['id', 'name', 'user_id']);
             $templates = CertificateTemplate::all(['id', 'name']);
         } else {
-            $events = Event::where('user_id', auth()->id())->orderBy('start_date')->get(['id', 'name']);
+            $events = Event::where('user_id', auth()->id())->orderBy('start_date')->get(['id', 'name', 'user_id']);
             $templates = CertificateTemplate::where('user_id', auth()->id())->get(['id', 'name']);
         }
+
+        // Remaining quota per event owner, so the form can say how many of the
+        // selected participants will be generated now. null = unlimited.
+        $owners = [];
+        foreach ($events as $event) {
+            if (! array_key_exists((int) $event->user_id, $owners)) {
+                $owner = \App\Support\CertificateQuota::owner($event);
+                $owners[(int) $event->user_id] = $owner ? \App\Support\CertificateQuota::remaining($owner) : null;
+            }
+        }
+        $quota = \App\Support\CertificateQuota::summary(auth()->user());
         
-        return view('certificates.create', compact('events', 'templates'));
+        return view('certificates.create', compact('events', 'templates', 'owners', 'quota'));
     }
     
     /**
@@ -247,7 +301,15 @@ class CertificateController extends Controller
         }
         
         // Found event and template
-        
+
+        // Certificate quota of the event's owner. null means unlimited. The
+        // first $remaining participants are generated; the rest are kept as
+        // "waiting for quota" and issued automatically when the quota grows.
+        $owner = \App\Support\CertificateQuota::owner($event);
+        $quota = $owner ? \App\Support\CertificateQuota::summary($owner) : null;
+        $remaining = $quota['remaining'] ?? null;
+        $waitingCount = 0;
+
         $generatedCount = 0;
         $errors = [];
         
@@ -266,6 +328,12 @@ class CertificateController extends Controller
                     // Certificate already exists - skip or regenerate?
                     // For now, we'll skip to prevent duplicates
                     $errors[] = "Certificate for {$participant->name} already exists (Cert No: {$existingCertificate->certificate_number})";
+                    continue;
+                }
+
+                if ($remaining !== null && $remaining <= 0) {
+                    \App\Support\CertificateQuota::queue($event, $participant, (int) $templateId, \App\Models\PendingCertificate::SOURCE_BULK, Auth::id());
+                    $waitingCount++;
                     continue;
                 }
                 
@@ -366,6 +434,10 @@ class CertificateController extends Controller
                 }
                 
                 $generatedCount++;
+
+                if ($remaining !== null) {
+                    $remaining--;
+                }
             } catch (\Exception $e) {
                 $errors[] = "Error generating certificate for participant ID {$participantId}: " . $e->getMessage();
                 \Log::error("Error generating certificate", [
@@ -377,9 +449,21 @@ class CertificateController extends Controller
         }
         
         // Certificate generation completed
+
+        if ($owner) {
+            \App\Support\CertificateQuota::flush($owner->id);
+            \App\Support\CertificateQuota::notify($owner);
+        }
+
+        $quotaNote = '';
+        if ($waitingCount > 0 && $owner && ($quota = \App\Support\CertificateQuota::summary($owner))) {
+            $quotaNote = " Certificate quota used up ({$quota['used']} of {$quota['limit']} for the period ending "
+                . \App\Support\SystemSettings::date($quota['end']) . "): {$waitingCount} participant(s) are waiting for quota"
+                . ' and will be issued automatically when the quota increases.';
+        }
         
         if ($generatedCount > 0) {
-            $message = "{$generatedCount} certificate(s) generated successfully.";
+            $message = "{$generatedCount} certificate(s) generated successfully." . $quotaNote;
             if (count($errors) > 0) {
                 $message .= " However, there were " . count($errors) . " issue(s): " . implode('; ', array_slice($errors, 0, 3));
                 if (count($errors) > 3) {
@@ -388,7 +472,9 @@ class CertificateController extends Controller
             }
             return redirect()->route('certificates.index')->with('success', $message);
         } else {
-            $errorMessage = 'Failed to generate any certificates.';
+            $errorMessage = $waitingCount > 0 && count($errors) === 0
+                ? 'No certificates generated.' . $quotaNote
+                : 'Failed to generate any certificates.' . $quotaNote;
             if (count($errors) > 0) {
                 $errorMessage .= ' Reasons: ' . implode('; ', array_slice($errors, 0, 3));
                 if (count($errors) > 3) {
@@ -965,19 +1051,63 @@ class CertificateController extends Controller
         }
     }
 
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
         $certificate = Certificate::findOrFail($id);
+        $isAdmin = auth()->user()->hasRole('Administrator');
+
+        // An Organizer may only delete certificates of their own events.
+        if (! $isAdmin) {
+            $owned = Event::withTrashed()->where('id', $certificate->event_id)
+                ->where('user_id', auth()->id())
+                ->exists();
+
+            if (! $owned) {
+                return back()->with('error', 'Unauthorized to delete this certificate');
+            }
+        }
+
+        // A deleted certificate still counts against the organizer's quota: the
+        // PDF was generated. Only an Administrator may hand the quota back, and
+        // only with a reason, which is kept on the row.
+        $refunded = false;
+
+        if ($isAdmin && $request->boolean('refund_quota')) {
+            $request->validate([
+                'refund_reason' => ['required', 'string', 'min:3', 'max:255'],
+            ], [
+                'refund_reason.required' => 'Give a reason for returning the quota.',
+            ]);
+
+            \App\Support\CertificateQuota::refund($certificate, auth()->user(), $request->input('refund_reason'));
+            $refunded = true;
+        }
 
         // Soft delete only. The PDF is kept on disk so a restore from the
         // Recycle Bin returns a working certificate; the file is removed only
         // when the record is permanently deleted from the bin.
         $certificate->delete();
 
-        return redirect()->route('certificates.index')->with(
-            'success',
-            'Certificate moved to Recycle Bin. It can no longer be verified until restored from Settings → Global Config → Recycle Bin.'
-        );
+        $released = null;
+        if ($refunded) {
+            $owner = \App\Support\CertificateQuota::owner(Event::withTrashed()->find($certificate->event_id));
+
+            if ($owner) {
+                $released = \App\Services\PendingCertificateReleaser::afterQuotaIncrease($owner, 'quota refunded');
+            }
+        }
+
+        $message = 'Certificate moved to Recycle Bin. It can no longer be verified until restored from Settings → Global Config → Recycle Bin.';
+
+        if ($refunded) {
+            $message .= ' Its quota was returned to the organiser.';
+
+            if ($released && $released['issued'] > 0) {
+                $message .= " {$released['issued']} waiting certificate(s) were issued with it.";
+            }
+        }
+
+        return redirect()->route('certificates.index')->with('success', $message);
     }
 
     /**

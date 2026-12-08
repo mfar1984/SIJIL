@@ -65,6 +65,12 @@ Schedule::command('packages:remind')
     ->dailyAt('08:00')
     ->withoutOverlapping();
 
+// Issues certificates that were waiting for quota once the quota allows, and
+// sends the 80% / 100% certificate quota warnings that are due.
+Schedule::command('certificates:release-pending')
+    ->hourly()
+    ->withoutOverlapping();
+
 // Removes buyer details of unpaid orders older than 30 days.
 Schedule::command('payments:purge')
     ->dailyAt('03:00');

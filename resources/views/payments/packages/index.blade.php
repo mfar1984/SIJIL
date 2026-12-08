@@ -20,6 +20,7 @@
             <p class="text-xs text-gray-500 mt-1 ml-8">
                 The price list used by the pricing page and charged through CHIP. A price change applies to new orders only; orders already started keep the price the buyer saw.
                 Packages cannot be deleted. Make one inactive to stop selling it.
+                Certificate quota is the number of certificates an Organizer may generate per package period; blank means unlimited. A per-account override or bonus can be set in User Management.
             </p>
         </div>
 
@@ -37,6 +38,7 @@
                             <th class="py-3 px-4 text-left">Duration</th>
                             <th class="py-3 px-4 text-left">Name</th>
                             <th class="py-3 px-4 text-left">Price (RM)</th>
+                            <th class="py-3 px-4 text-right">Cert. quota</th>
                             <th class="py-3 px-4 text-center">Active</th>
                             <th class="py-3 px-4 text-right">Accounts</th>
                             @if($canEdit)
@@ -68,6 +70,12 @@
                                                class="w-24 h-8 text-xs border-gray-300 rounded px-2 text-right focus:border-primary-light focus:ring focus:ring-primary-light focus:ring-opacity-50">
                                         @if($bag->has('price'))<p class="text-[11px] text-red-600 mt-1">{{ $bag->first('price') }}</p>@endif
                                     </td>
+                                    <td class="py-3 px-4">
+                                        <input form="package-form-{{ $package->id }}" type="number" name="certificate_quota" min="0" max="1000000" step="1" placeholder="Unlimited"
+                                               value="{{ $hasOld ? old('certificate_quota') : $package->certificate_quota }}" aria-label="Certificate quota of {{ $package->code }}"
+                                               class="w-28 h-8 text-xs border-gray-300 rounded px-2 text-right focus:border-primary-light focus:ring focus:ring-primary-light focus:ring-opacity-50">
+                                        @if($bag->has('certificate_quota'))<p class="text-[11px] text-red-600 mt-1">{{ $bag->first('certificate_quota') }}</p>@endif
+                                    </td>
                                     <td class="py-3 px-4 text-center">
                                         <input form="package-form-{{ $package->id }}" type="checkbox" name="is_active" value="1"
                                                @checked($hasOld ? old('is_active') : $package->is_active) aria-label="{{ $package->code }} is active"
@@ -76,6 +84,7 @@
                                 @else
                                     <td class="py-3 px-4">{{ $package->name }}</td>
                                     <td class="py-3 px-4">{{ $package->priceDisplay() }}</td>
+                                    <td class="py-3 px-4 text-right">{{ $package->quotaLabel() }}</td>
                                     <td class="py-3 px-4 text-center">
                                         @include('payments.partials.badge', $package->is_active ? ['tone' => 'green', 'label' => 'Active'] : ['tone' => 'gray', 'label' => 'Inactive'])
                                     </td>

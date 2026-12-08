@@ -8,6 +8,8 @@ use App\Models\CertificateTemplate;
 use App\Models\Event;
 use App\Models\GlobalConfig;
 use App\Models\Participant;
+use App\Models\PendingCertificate;
+use App\Support\CertificateQuota;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -21,15 +23,20 @@ use Illuminate\Support\Facades\Log;
 class CertificateIssuer
 {
     /**
+     * Options: template_id (preferred template, falls back to resolveTemplate)
+     * and pending (the PendingCertificate being released, so a quota that is
+     * still used up is reported rather than queued a second time).
+     *
+     * @param  array{template_id?: int|null, pending?: PendingCertificate|null}  $options
      * @return array{0: bool, 1: string}  [ok, message]
      */
-    public function issueFor(Event $event, Participant $participant): array
+    public function issueFor(Event $event, Participant $participant, array $options = []): array
     {
         if (\App\Support\PackageAccess::eventSuspended($event)) {
             return [false, \App\Support\PackageAccess::SUSPENDED_MESSAGE];
         }
 
-        $template = $this->resolveTemplate($event);
+        $template = $this->resolveTemplate($event, $options['template_id'] ?? null);
 
         if (!$template) {
             return [false, 'No certificate template is set for this event, so nothing was issued.'];
@@ -41,6 +48,21 @@ class CertificateIssuer
 
         if ($existing) {
             return [true, 'A certificate already exists for this participant (' . $existing->certificate_number . ').'];
+        }
+
+        // Quota. Participants are never turned away: when the owner's quota is
+        // used up the request is kept and issued once the quota grows.
+        $owner = CertificateQuota::owner($event);
+        $remaining = $owner ? CertificateQuota::remaining($owner) : null;
+
+        if ($remaining !== null && $remaining <= 0) {
+            if (($options['pending'] ?? null) instanceof PendingCertificate) {
+                return [false, 'Certificate quota is still used up.'];
+            }
+
+            CertificateQuota::queue($event, $participant, $template->id, PendingCertificate::SOURCE_AUTO, null);
+
+            return [false, CertificateQuota::WAITING_MESSAGE];
         }
 
         $number = app(CertificateNumberGenerator::class)->generate();
@@ -78,6 +100,11 @@ class CertificateIssuer
             return [false, 'Certificate could not be generated: ' . $e->getMessage()];
         }
 
+        if ($owner) {
+            CertificateQuota::flush($owner->id);
+            CertificateQuota::notify($owner);
+        }
+
         $delivered = $this->deliver($event, $participant, $certificate);
 
         return [true, 'Certificate ' . $number . ' issued. ' . $delivered];
@@ -88,8 +115,16 @@ class CertificateIssuer
      * organizer's most recent active template so a missing selection does not
      * silently skip the certificate.
      */
-    protected function resolveTemplate(Event $event): ?CertificateTemplate
+    protected function resolveTemplate(Event $event, ?int $preferredId = null): ?CertificateTemplate
     {
+        if ($preferredId) {
+            $preferred = CertificateTemplate::find($preferredId);
+
+            if ($preferred) {
+                return $preferred;
+            }
+        }
+
         if ($event->certificate_template_id) {
             $chosen = CertificateTemplate::find($event->certificate_template_id);
 

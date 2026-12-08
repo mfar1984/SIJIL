@@ -11,14 +11,17 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  *
  * The packages table is the only source of the amount charged. code, category
  * and duration_months are fixed by the migration that seeds the eight rows;
- * only the name, the price and the active flag can be edited, so they are the
- * only mass-assignable attributes.
+ * only the name, the price, the active flag and the certificate quota can be
+ * edited, so they are the only mass-assignable attributes.
+ *
+ * certificate_quota is how many certificates an Organizer on this package may
+ * generate per package period; NULL means unlimited (see CertificateQuota).
  */
 class Package extends Model
 {
     public const CATEGORIES = ['normal' => 'Normal', 'government' => 'Government'];
 
-    protected $fillable = ['name', 'price_cents', 'is_active'];
+    protected $fillable = ['name', 'price_cents', 'is_active', 'certificate_quota'];
 
     protected function casts(): array
     {
@@ -26,6 +29,7 @@ class Package extends Model
             'is_active' => 'boolean',
             'duration_months' => 'integer',
             'price_cents' => 'integer',
+            'certificate_quota' => 'integer',
             'sort_order' => 'integer',
         ];
     }
@@ -54,6 +58,14 @@ class Package extends Model
     public function priceDisplay(): string
     {
         return static::formatCents((int) $this->price_cents);
+    }
+
+    /**
+     * "Unlimited" or the number, for tables.
+     */
+    public function quotaLabel(): string
+    {
+        return $this->certificate_quota === null ? 'Unlimited' : number_format((int) $this->certificate_quota);
     }
 
     public function categoryLabel(): string

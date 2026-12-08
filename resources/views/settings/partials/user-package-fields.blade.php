@@ -21,6 +21,9 @@
     $initialStart = (string) old('package_started_at', $editing && $user->package_started_at ? $user->package_started_at->format('Y-m-d') : $today);
     $initialExpiry = (string) old('package_expires_at', $editing && $user->package_expires_at ? $user->package_expires_at->format('Y-m-d') : '');
     $grouped = $packages->groupBy('category');
+    $initialOverride = (string) old('certificate_quota_override', $editing ? ($user->certificate_quota_override ?? '') : '');
+    $initialBonus = (string) old('certificate_quota_bonus', $editing ? (int) ($user->certificate_quota_bonus ?? 0) : 0);
+    $quotaSummary = $editing ? \App\Support\CertificateQuota::summary($user) : null;
 @endphp
 
 @if($editingSelf)
@@ -106,6 +109,46 @@
                            class="w-full md:w-64 h-9 text-xs border-gray-300 rounded px-3 focus:border-primary-light focus:ring focus:ring-primary-light focus:ring-opacity-50">
                     <p class="text-[11px] text-gray-500 mt-1">Calculated from the start date and the package duration. The account works until the end of this day.</p>
                     @error('package_expires_at')<p class="text-[11px] text-red-600 mt-1">{{ $message }}</p>@enderror
+                </div>
+            </div>
+        </div>
+    </template>
+
+    {{-- Certificate quota: how many certificates this Organizer may generate per
+         package period. The package's quota applies unless an override is set;
+         the bonus is added on top (top-ups). Blank everywhere = unlimited. --}}
+    <template x-if="isOrganizer">
+        <div class="space-y-3">
+            <div class="flex flex-col md:flex-row md:items-center gap-3">
+                <label for="certificate_quota_override" class="text-xs font-medium text-gray-700 md:w-40 flex items-center gap-1">
+                    Certificate Quota
+                    <div class="tooltip-wrapper" x-data="{ show: false }">
+                        <span class="material-icons-outlined text-gray-400 text-sm cursor-help" @mouseenter="show = true" @mouseleave="show = false">help_outline</span>
+                        <div x-show="show" x-transition class="tooltip-content">
+                            Certificates this account may generate per package period. Leave blank to use the package's own quota (set under Billing › Packages). Every certificate generated counts, including those in the Recycle Bin. Participants can always register; certificates beyond the quota wait and are issued when the quota increases.
+                        </div>
+                    </div>
+                </label>
+                <div class="flex-1">
+                    <div class="flex flex-col sm:flex-row sm:items-center gap-2">
+                        <input type="number" name="certificate_quota_override" id="certificate_quota_override" min="0" max="1000000" step="1"
+                               value="{{ $initialOverride }}" placeholder="Package quota"
+                               class="w-full sm:w-40 h-9 text-xs border-gray-300 rounded px-3 focus:border-primary-light focus:ring focus:ring-primary-light focus:ring-opacity-50">
+                        <span class="text-xs text-gray-500">+ bonus</span>
+                        <input type="number" name="certificate_quota_bonus" id="certificate_quota_bonus" min="0" max="1000000" step="1"
+                               value="{{ $initialBonus }}" aria-label="Bonus certificates"
+                               class="w-full sm:w-28 h-9 text-xs border-gray-300 rounded px-3 focus:border-primary-light focus:ring focus:ring-primary-light focus:ring-opacity-50">
+                    </div>
+                    <p class="text-[11px] text-gray-500 mt-1">
+                        Blank quota = the package's quota (unlimited when the package has none). Bonus certificates are added on top for the current period.
+                        @if($quotaSummary)
+                            Now: {{ number_format($quotaSummary['used']) }} of {{ number_format($quotaSummary['limit']) }} used, {{ number_format($quotaSummary['pending']) }} waiting, period ends {{ \App\Support\SystemSettings::date($quotaSummary['end']) }}.
+                        @elseif($editing)
+                            Now: unlimited.
+                        @endif
+                    </p>
+                    @error('certificate_quota_override')<p class="text-[11px] text-red-600 mt-1">{{ $message }}</p>@enderror
+                    @error('certificate_quota_bonus')<p class="text-[11px] text-red-600 mt-1">{{ $message }}</p>@enderror
                 </div>
             </div>
         </div>

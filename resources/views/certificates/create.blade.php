@@ -18,6 +18,16 @@
             <p class="text-xs text-gray-500 mt-1 ml-8">Create certificates for participants</p>
         </div>
         <div class="p-6">
+            @if($quota)
+                <div class="mb-4 p-3 rounded border text-xs {{ $quota['remaining'] === 0 ? 'bg-red-50 border-red-200 text-red-800' : ($quota['percent'] >= 80 ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-blue-50 border-blue-200 text-blue-800') }}">
+                    <span class="font-medium">Certificate quota:</span>
+                    {{ number_format($quota['used']) }} of {{ number_format($quota['limit']) }} used, {{ number_format($quota['remaining']) }} remaining until {{ \App\Support\SystemSettings::date($quota['end']) }}.
+                    @if($quota['pending'] > 0)
+                        {{ number_format($quota['pending']) }} {{ \Illuminate\Support\Str::plural('certificate', $quota['pending']) }} already waiting for quota.
+                    @endif
+                    Participants beyond the quota are kept as waiting and issued automatically when the quota increases.
+                </div>
+            @endif
             @if ($errors->any())
                 <div class="mb-4 p-4 bg-red-50 border border-red-200 text-red-700 rounded">
                     <ul class="list-disc pl-5">
@@ -49,7 +59,7 @@
                                 <select id="event_id" name="event_id" class="w-full h-9 text-xs border-gray-300 rounded px-3 focus:border-primary-light focus:ring focus:ring-primary-light focus:ring-opacity-50" required>
                                     <option value="">-- Select Event --</option>
                                     @foreach($events as $event)
-                                        <option value="{{ $event->id }}" {{ old('event_id') == $event->id ? 'selected' : '' }}>{{ $event->name }}</option>
+                                        <option value="{{ $event->id }}" data-quota-remaining="{{ $owners[(int) $event->user_id] ?? '' }}" {{ old('event_id') == $event->id ? 'selected' : '' }}>{{ $event->name }}</option>
                                     @endforeach
                                 </select>
                                 <p class="text-xs text-gray-500 mt-1">
@@ -309,9 +319,21 @@
                 const summary = document.getElementById('selectionSummary');
                 if (summary) {
                     const total = document.querySelectorAll('input[name="participants[]"]').length;
-                    summary.textContent = checkedCount === 0
+                    // Remaining certificate quota of the event's owner ('' = unlimited).
+                    const option = eventSelect.options[eventSelect.selectedIndex];
+                    const remainingRaw = option ? option.dataset.quotaRemaining : '';
+                    const remaining = remainingRaw === '' || remainingRaw === undefined ? null : parseInt(remainingRaw, 10);
+                    let text = checkedCount === 0
                         ? (total === 0 ? 'No participant selected yet.' : `0 of ${total} selected.`)
                         : `${checkedCount} of ${total} selected — ${checkedCount} certificate${checkedCount === 1 ? '' : 's'} will be generated.`;
+                    summary.classList.remove('text-amber-700', 'text-red-700', 'font-medium');
+                    if (remaining !== null && checkedCount > remaining) {
+                        const now = Math.max(0, remaining);
+                        const wait = checkedCount - now;
+                        text = `${checkedCount} of ${total} selected — quota allows ${now} now; ${wait} will wait for quota and be issued automatically when the quota increases.`;
+                        summary.classList.add(now === 0 ? 'text-red-700' : 'text-amber-700', 'font-medium');
+                    }
+                    summary.textContent = text;
                 }
             }
             

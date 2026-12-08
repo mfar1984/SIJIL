@@ -234,9 +234,24 @@ class ReportsCertificateController extends Controller
     /**
      * Delete the certificate.
      */
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
         $certificate = $this->findCertificate($id, ['event']);
+
+        // The certificate keeps counting against the organizer's quota unless an
+        // Administrator returns it here, with a reason (see CertificateQuota).
+        $refunded = false;
+
+        if (auth()->user()->hasRole('Administrator') && $request->boolean('refund_quota')) {
+            $request->validate([
+                'refund_reason' => ['required', 'string', 'min:3', 'max:255'],
+            ], [
+                'refund_reason.required' => 'Give a reason for returning the quota.',
+            ]);
+
+            \App\Support\CertificateQuota::refund($certificate, auth()->user(), $request->input('refund_reason'));
+            $refunded = true;
+        }
 
         // Delete PDF file if exists
         if ($certificate->pdf_file && Storage::disk('public')->exists($certificate->pdf_file)) {
@@ -244,8 +259,17 @@ class ReportsCertificateController extends Controller
         }
         
         $certificate->delete();
+
+        if ($refunded) {
+            $owner = \App\Support\CertificateQuota::owner($certificate->event);
+
+            if ($owner) {
+                \App\Services\PendingCertificateReleaser::afterQuotaIncrease($owner, 'quota refunded');
+            }
+        }
         
-        return redirect()->route('reports.certificates')->with('success', 'Certificate deleted successfully.');
+        return redirect()->route('reports.certificates')->with('success', 'Certificate deleted successfully.'
+            .($refunded ? ' Its quota was returned to the organiser.' : ''));
     }
 
     /**

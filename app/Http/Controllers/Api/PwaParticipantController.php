@@ -358,11 +358,9 @@ class PwaParticipantController extends Controller
         }
         $participantIds = $participantIds->merge(\App\Models\Participant::where('email', $pwa->email)->pluck('id'))->unique()->values();
 
-        // Debug logging
-        \Log::info('PWA Certificate Lookup', [
+        // Ids and counts only: e-mail addresses and IC numbers stay out of the log (PDPA).
+        \Log::debug('PWA Certificate Lookup', [
             'pwa_id' => $pwa->id,
-            'pwa_email' => $pwa->email,
-            'pwa_identity_card' => $pwa->identity_card,
             'participant_ids_found' => $participantIds->toArray(),
         ]);
 
@@ -371,7 +369,7 @@ class PwaParticipantController extends Controller
                                    ->orderBy('generated_at', 'desc')
                                    ->get();
 
-        \Log::info('Certificates Found', [
+        \Log::debug('Certificates Found', [
             'count' => $certificates->count(),
             'certificate_ids' => $certificates->pluck('id')->toArray(),
         ]);

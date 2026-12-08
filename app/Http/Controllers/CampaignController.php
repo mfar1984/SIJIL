@@ -454,87 +454,69 @@ class CampaignController extends Controller
     }
 
     /**
-     * Track email open event.
+     * Track an email open (1x1 pixel).
      *
-     * @param  int  $campaign
-     * @param  string  $recipient (base64 encoded recipient data)
-     * @return \Illuminate\Http\Response
+     * The same route serves campaign e-mails (id = campaign) and PWA template
+     * e-mails (id = template). Links sent from now on say which in the
+     * recipient data ("src"); older links are matched against both.
      */
     public function trackOpen($campaign, $recipient)
     {
-        try {
-            $campaignId = intval($campaign);
-            $recipientData = json_decode(base64_decode($recipient), true);
-            
-            $campaign = Campaign::findOrFail($campaignId);
-            
-            // Increment opened count
-            $campaign->increment('opened_count');
+        $this->recordTracking((int) $campaign, $this->decodeRecipient((string) $recipient), 'open');
 
-            // Also log into PWA email logs if the campaign id is a template id
-            try {
-                \App\Models\PwaEmailLog::create([
-                    'template_id' => $campaignId,
-                    'action' => 'open',
-                    'quantity' => 1,
-                    'meta' => ['recipient' => $recipientData['email'] ?? 'unknown']
-                ]);
-            } catch (\Throwable $e) {
-                // ignore
-            }
-            
-            // Log the open event for detailed analytics if needed
-            // Email opened
-            
-        } catch (\Exception $e) {
-            \Illuminate\Support\Facades\Log::error('Error tracking email open: ' . $e->getMessage());
-        }
-        
         // Return a 1x1 transparent pixel
         $pixel = base64_decode('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7');
         return response($pixel)->header('Content-Type', 'image/gif');
     }
 
     /**
-     * Track email click event.
-     *
-     * @param  int  $campaign
-     * @param  string  $recipient (base64 encoded recipient data)
-     * @param  string  $url (base64 encoded target URL)
-     * @return \Illuminate\Http\Response
+     * Track email click event, then send the reader on to the link.
      */
     public function trackClick($campaign, $recipient, $url)
     {
-        try {
-            $campaignId = intval($campaign);
-            $recipientData = json_decode(base64_decode($recipient), true);
-            $targetUrl = base64_decode($url);
-            
-            $campaign = Campaign::findOrFail($campaignId);
-            
-            // Increment clicked count
-            $campaign->increment('clicked_count');
+        $targetUrl = (string) base64_decode((string) $url);
 
-            // Also log into PWA email logs if the campaign id is a template id
-            try {
-                \App\Models\PwaEmailLog::create([
-                    'template_id' => $campaignId,
-                    'action' => 'click',
-                    'quantity' => 1,
-                    'meta' => ['recipient' => $recipientData['email'] ?? 'unknown', 'url' => $targetUrl]
-                ]);
-            } catch (\Throwable $e) {
-                // ignore
-            }
-            
-            // Log the click event for detailed analytics if needed
-            // Email link clicked
-            
-        } catch (\Exception $e) {
-            \Illuminate\Support\Facades\Log::error('Error tracking email click: ' . $e->getMessage());
-        }
-        
-        // Redirect to the target URL
-        return redirect($targetUrl ?: url('/'));
+        $this->recordTracking((int) $campaign, $this->decodeRecipient((string) $recipient), 'click', $targetUrl !== '' ? $targetUrl : null);
+
+        return redirect($targetUrl !== '' ? $targetUrl : url('/'));
     }
-} 
+
+    private function decodeRecipient(string $recipient): array
+    {
+        $data = json_decode((string) base64_decode($recipient), true);
+
+        return is_array($data) ? $data : [];
+    }
+
+    /**
+     * Count an open or a click. A campaign or template that is not there (an
+     * old e-mail opened again, or a template id that is no campaign) is
+     * skipped without logging an error.
+     */
+    private function recordTracking(int $id, array $recipient, string $action, ?string $url = null): void
+    {
+        $source = $recipient['src'] ?? null;
+
+        try {
+            if ($source !== 'pwa') {
+                Campaign::withTrashed()->whereKey($id)->increment($action === 'open' ? 'opened_count' : 'clicked_count');
+            }
+
+            if ($source !== 'campaign' && \App\Models\PwaEmailTemplate::withTrashed()->whereKey($id)->exists()) {
+                $meta = ['recipient' => $recipient['email'] ?? 'unknown'];
+                if ($url !== null) {
+                    $meta['url'] = $url;
+                }
+
+                \App\Models\PwaEmailLog::create([
+                    'template_id' => $id,
+                    'action' => $action,
+                    'quantity' => 1,
+                    'meta' => $meta,
+                ]);
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Email '.$action.' tracking failed', ['id' => $id, 'error' => $e->getMessage()]);
+        }
+    }
+}

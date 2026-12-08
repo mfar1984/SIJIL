@@ -28,7 +28,7 @@ class EmailHelper
      */
     public static function appendOpenTrackingPixel(string $html, int $templateId, string $recipientEmail): string
     {
-        $recipientData = base64_encode(json_encode(['email' => $recipientEmail]));
+        $recipientData = base64_encode(json_encode(['email' => $recipientEmail, 'src' => 'pwa']));
         $pixelUrl = url(route('track.open', ['campaign' => $templateId, 'recipient' => $recipientData]));
         $pixelTag = '<img src="' . $pixelUrl . '" width="1" height="1" style="display:none;" alt="" />';
         // Try append before body end; else append at end
@@ -43,7 +43,7 @@ class EmailHelper
      */
     public static function replaceLinksWithTracking(string $html, int $templateId, string $recipientEmail): string
     {
-        $recipientData = base64_encode(json_encode(['email' => $recipientEmail]));
+        $recipientData = base64_encode(json_encode(['email' => $recipientEmail, 'src' => 'pwa']));
         $pattern = '/<a\s+[^>]*href=([\'\"])(?!mailto:)([^\'\"]*)\\1[^>]*>(.*?)<\/a>/i';
         return preg_replace_callback($pattern, function ($matches) use ($templateId, $recipientData) {
             $href = $matches[2];

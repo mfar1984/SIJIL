@@ -126,6 +126,21 @@ Route::put('/user-management/{user}', [App\Http\Controllers\UserManagementContro
     ->middleware(['auth', 'verified', PermissionMiddleware::class.':users.update'])
     ->name('user.update');
 
+// Personal Organizer guide (account details + the Organizer manual), and the
+// Sub Admin certificate pool transfer. Access to the account is checked in the
+// controller (App\Support\AccountScope).
+Route::get('/user-management/{user}/guide', [App\Http\Controllers\UserManagementController::class, 'guide'])
+    ->middleware(['auth', 'verified', PermissionMiddleware::class.':users.read'])
+    ->name('user.guide');
+
+Route::post('/user-management/{user}/guide', [App\Http\Controllers\UserManagementController::class, 'guideReset'])
+    ->middleware(['auth', 'verified', PermissionMiddleware::class.':users.update'])
+    ->name('user.guide.reset');
+
+Route::post('/user-management/{user}/quota-transfer', [App\Http\Controllers\UserManagementController::class, 'transfer'])
+    ->middleware(['auth', 'verified', PermissionMiddleware::class.':users.update'])
+    ->name('user.quota.transfer');
+
 Route::get('/user-management/{user}', [App\Http\Controllers\UserManagementController::class, 'show'])
     ->middleware(['auth', 'verified', PermissionMiddleware::class.':users.read'])
     ->name('user.show');

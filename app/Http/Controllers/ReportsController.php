@@ -17,8 +17,9 @@ class ReportsController extends Controller
      */
     private function scopedEventIds(): array
     {
+        // A Sub Admin also sees (read-only) its Organizers' events.
         return Event::when(! auth()->user()->hasRole('Administrator'),
-            fn ($q) => $q->where('user_id', auth()->id())
+            fn ($q) => \App\Support\AccountScope::scope($q, auth()->user())
         )->pluck('id')->all();
     }
 
@@ -92,6 +93,8 @@ class ReportsController extends Controller
 
             return [
                 'id' => $session->id,
+                // Delete stays with the owner; a Sub Admin only views its Organizers' rows.
+                'own' => \App\Support\AccountScope::canManage(auth()->user(), $event->user_id ?? null),
                 'event_name' => $event->name ?? '-',
                 'event_location' => $event->location ?? null,
                 'session_date' => $session->date,
@@ -222,7 +225,7 @@ class ReportsController extends Controller
         // Check if user has permission to view this session
         if (!auth()->user()->hasRole('Administrator')) {
             $event = $session->attendance->event;
-            if (!$event || $event->user_id != auth()->id()) {
+            if (!$event || !\App\Support\AccountScope::canView(auth()->user(), $event->user_id)) {
                 return redirect()->route('reports.attendance.index')
                     ->with('error', 'You do not have permission to view this attendance session.');
             }

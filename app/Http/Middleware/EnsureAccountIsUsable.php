@@ -103,6 +103,16 @@ class EnsureAccountIsUsable
                 );
         }
 
+        // A temporary password (printed in an Organizer's personal guide) is
+        // replaced before anything else.
+        if (($user->password_must_change ?? false) && ! $this->isExempt($request)) {
+            $message = 'You signed in with a temporary password. Set your own password below to continue.';
+
+            return $request->expectsJson()
+                ? response()->json(['success' => false, 'message' => $message], 403)
+                : redirect()->route('profile.edit')->with('warning', $message);
+        }
+
         return $next($request);
     }
 

@@ -61,6 +61,12 @@ class CheckoutService
             return $protected('other_role');
         }
 
+        // An Organizer under a Sub Administrator carries the Sub Administrator's
+        // package and is renewed with it, never on its own.
+        if (! empty($user->parent_id)) {
+            return $protected('managed');
+        }
+
         if (in_array(strtolower((string) ($user->status ?? 'active')), ['inactive', 'banned'], true)) {
             return $protected('inactive');
         }

@@ -40,9 +40,10 @@ class CertificateController extends Controller
         // Role-based access control
         // Administrator: can see ALL certificates from ALL organizers
         // Organizer: can ONLY see certificates from their own events
+        // Sub Admin: also the certificates of its Organizers' events (read-only)
         if (!auth()->user()->hasRole('Administrator')) {
             $query->whereHas('event', function($q) {
-                $q->withTrashed()->where('user_id', auth()->id());
+                \App\Support\AccountScope::scope($q->withTrashed(), auth()->user());
             });
         }
 
@@ -106,7 +107,7 @@ class CertificateController extends Controller
         if (auth()->user()->hasRole('Administrator')) {
             $events = Event::orderBy('name')->get();
         } else {
-            $events = Event::where('user_id', auth()->id())->orderBy('name')->get();
+            $events = \App\Support\AccountScope::scope(Event::query(), auth()->user())->orderBy('name')->get();
         }
 
         $templates = CertificateTemplate::orderBy('name')->get();
@@ -492,13 +493,12 @@ class CertificateController extends Controller
     {
         $certificate = Certificate::with(['event', 'participant', 'template', 'generator'])->findOrFail($id);
         
-        // Check if user has access to this certificate
+        // Check if user has access to this certificate (a Sub Admin may view its
+        // Organizers' certificates)
         if (!auth()->user()->hasRole('Administrator')) {
-            $event = Event::where('id', $certificate->event_id)
-                ->where('user_id', auth()->id())
-                ->first();
+            $owner = Event::withTrashed()->whereKey($certificate->event_id)->value('user_id');
             
-            if (!$event) {
+            if (!\App\Support\AccountScope::canView(auth()->user(), $owner)) {
                 return back()->with('error', 'Unauthorized to view this certificate');
             }
         }

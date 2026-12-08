@@ -5,9 +5,15 @@ namespace App\Http\Controllers;
 use App\Models\Package;
 use App\Models\User;
 use App\Models\Role;
+use App\Services\OrganizerGuide;
+use App\Support\AccountScope;
 use App\Support\PackageAssignment;
+use App\Support\SubAdminPool;
 use App\Support\UserProfileRules;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
@@ -22,9 +28,60 @@ class UserManagementController extends Controller
      */
     public function index(Request $request)
     {
-        // Get users with their roles from database
-        $query = User::with(['role', 'package']);
-        
+        $actor = auth()->user();
+        $isAdmin = AccountScope::isAdministrator($actor);
+        $isSubAdmin = ! $isAdmin && AccountScope::isSubAdmin($actor);
+
+        // Tabs by role. A Sub Administrator only ever sees its own Organizers;
+        // anyone else without the Administrator role sees their own record.
+        $tabs = $isAdmin
+            ? ['administrator' => 'Administrator', 'sub_admin' => 'Sub Admin', 'organizer' => 'Organizer']
+            : ['organizer' => 'Organizer'];
+
+        $base = User::query();
+
+        if ($isSubAdmin) {
+            $base->where('parent_id', $actor->id);
+        } elseif (! $isAdmin) {
+            $base->where('id', $actor->id);
+        }
+
+        $roleNames = [
+            'administrator' => AccountScope::ADMINISTRATOR,
+            'sub_admin' => AccountScope::SUB_ADMIN,
+            'organizer' => AccountScope::ORGANIZER,
+        ];
+
+        $forTab = function ($query, string $tab) use ($roleNames) {
+            if ($tab === 'other') {
+                return $query->whereDoesntHave('roles', fn ($q) => $q->whereIn('name', array_values($roleNames)));
+            }
+
+            return $query->whereHas('roles', fn ($q) => $q->where('name', $roleNames[$tab]));
+        };
+
+        // Accounts with some other role (or none) get their own tab, so nobody
+        // disappears from the list.
+        if ($isAdmin && $forTab(clone $base, 'other')->exists()) {
+            $tabs['other'] = 'Others';
+        }
+
+        $counts = [];
+        foreach (array_keys($tabs) as $key) {
+            $counts[$key] = $isAdmin ? $forTab(clone $base, $key)->count() : (clone $base)->count();
+        }
+
+        $tab = $request->input('tab');
+        if (! array_key_exists((string) $tab, $tabs)) {
+            $tab = $isAdmin ? 'organizer' : array_key_first($tabs);
+        }
+
+        $query = (clone $base)->with(['role', 'package', 'parent', 'roles']);
+
+        if ($isAdmin) {
+            $forTab($query, $tab);
+        }
+
         // Apply search filter
         if ($request->filled('search')) {
             $search = $request->search;
@@ -35,39 +92,41 @@ class UserManagementController extends Controller
                   ->orWhere('phone', 'LIKE', "%{$search}%");
             });
         }
-        
+
         // Apply status filter
         if ($request->filled('status')) {
             $query->where('status', $request->status);
         }
-        
-        // Apply role filter
-        if ($request->filled('role')) {
-            $query->whereHas('role', function($q) use ($request) {
-                $q->where('id', $request->role);
-            });
+
+        // Organizer tab, Administrator only: filter by the Sub Admin that manages them.
+        if ($isAdmin && $tab === 'organizer' && $request->filled('managed_by')) {
+            $request->input('managed_by') === 'none'
+                ? $query->whereNull('parent_id')
+                : $query->where('parent_id', (int) $request->input('managed_by'));
         }
-        
-        // Apply ownership scope for Organizer role
-        if (auth()->user()->hasRole('Organizer')) {
-            // Organizer can only see their own record
-            $query->where('id', auth()->id());
-        }
-        
+
         // Get per_page parameter with default 10
         $perPage = \App\Support\SystemSettings::perPage($request, 10);
-        
+
         $users = $query->orderBy('created_at', 'desc')->paginate($perPage);
-        
-        // Get roles for filter dropdown
-        $roles = Role::all();
-        
+
+        $subAdmins = $isAdmin
+            ? User::whereHas('roles', fn ($q) => $q->where('name', AccountScope::SUB_ADMIN))->orderBy('name')->get(['id', 'name'])
+            : collect();
+
         return view('settings.user-management', [
             'users' => $users,
-            'roles' => $roles
+            'tabs' => $tabs,
+            'tab' => $tab,
+            'counts' => $counts,
+            'isAdmin' => $isAdmin,
+            'isSubAdmin' => $isSubAdmin,
+            'subAdmins' => $subAdmins,
+            'pool' => $isSubAdmin ? SubAdminPool::summary($actor) : null,
+            'transferTargets' => $isSubAdmin ? User::where('parent_id', $actor->id)->orderBy('name')->get() : collect(),
         ]);
     }
-    
+
     /**
      * Show the form for creating a new user.
      *
@@ -75,13 +134,7 @@ class UserManagementController extends Controller
      */
     public function create()
     {
-        // Get roles from database
-        $roles = Role::all();
-        
-        return view('settings.user-create', [
-            'roles' => $roles,
-            'packages' => $this->packageOptions(null),
-        ]);
+        return view('settings.user-create', $this->formData(null));
     }
     
     /**
@@ -92,6 +145,20 @@ class UserManagementController extends Controller
      */
     public function store(Request $request)
     {
+        $actor = auth()->user();
+        $isAdmin = AccountScope::isAdministrator($actor);
+        $isSubAdmin = ! $isAdmin && AccountScope::isSubAdmin($actor);
+
+        // A Sub Administrator creates Organizers under itself, nothing else.
+        if ($isSubAdmin) {
+            $request->merge([
+                'role_id' => optional(Role::where('name', AccountScope::ORGANIZER)->first())->id,
+                'parent_id' => $actor->id,
+            ]);
+        } elseif (! $isAdmin) {
+            abort(403);
+        }
+
         // users.email carries a database-level unique index, so an address held
         // by a soft-deleted account cannot be reused. Say so plainly instead of
         // showing a bare "already taken" error for an invisible record.
@@ -100,10 +167,14 @@ class UserManagementController extends Controller
 
             if ($trashed) {
                 return back()->withInput()->withErrors([
-                    'email' => "This email belongs to \"{$trashed->name}\", a user sitting in the Recycle Bin. Restore that user, or delete it permanently from Settings > Global Config > Recycle Bin to free up the email.",
+                    'email' => $isAdmin
+                        ? "This email belongs to \"{$trashed->name}\", a user sitting in the Recycle Bin. Restore that user, or delete it permanently from Settings > Global Config > Recycle Bin to free up the email."
+                        : 'This email belongs to a deleted account. Use another email, or ask the system administrator to free it.',
                 ]);
             }
         }
+
+        $generate = $request->boolean('generate_password');
 
         // Validate the request. The profile rules are shared with the public
         // checkout (UserProfileRules), so a buyer is validated exactly like an
@@ -116,14 +187,26 @@ class UserManagementController extends Controller
             // Account Settings. The rule comes from Settings > Global Config >
             // Security; this was a hard-coded min:8 that ignored the configured
             // length and every character requirement.
-            'password' => ['required', 'confirmed', \App\Support\SecurityPolicy::passwordRule()],
-        ] + $this->packageRules(null));
+            'password' => $generate
+                ? ['nullable']
+                : ['required', 'confirmed', \App\Support\SecurityPolicy::passwordRule()],
+        ] + $this->packageRules(null) + $this->managerRules());
+
+        $role = Role::findById($request->role_id);
+        $parent = $this->requestedParent($request, $role);
+
+        // Check the allocation against the pool before the account exists.
+        if ($parent) {
+            $this->precheckAllocation($parent, $request);
+        }
+
+        $password = $generate ? static::temporaryPassword() : (string) $request->password;
         
         // Create the user
         $user = User::create([
             'name' => $request->name,
             'email' => $request->email,
-            'password' => Hash::make($request->password),
+            'password' => Hash::make($password),
             'role_id' => $request->role_id,
             'phone' => $request->phone,
             'organization' => $request->organization,
@@ -150,33 +233,55 @@ class UserManagementController extends Controller
         ]);
         
         // Assign role using Spatie Permission
-        if ($request->filled('role_id')) {
-            $role = Role::findById($request->role_id);
-            if ($role) {
-                $user->assignRole($role->name);
-            }
+        if ($role) {
+            $user->assignRole($role->name);
         }
         
         // A newly set password starts the expiry clock from now, not from the
-        // account's creation date.
-        $user->forceFill(['password_changed_at' => now()])->save();
+        // account's creation date. A password someone else chose for the account
+        // is temporary unless the administrator says otherwise.
+        $user->forceFill([
+            'password_changed_at' => now(),
+            'password_must_change' => $generate || $isSubAdmin || $request->boolean('password_must_change'),
+        ])->save();
 
-        // Package (Organizers only; every other role stays Permanent).
-        $this->applyPackage($request, $user);
+        if ($parent) {
+            // Under a Sub Administrator: its package and period, and an allocation
+            // from its pool instead of a package and quota of its own.
+            $user->forceFill(['parent_id' => $parent->id])->save();
+            AccountScope::flush();
+            SubAdminPool::syncPackage($user, $parent);
+
+            try {
+                SubAdminPool::setAllocation($parent, $user, $this->allocationInput($request, $parent), $actor);
+            } catch (ValidationException $e) {
+                // Someone used the pool in the meantime: the account exists with
+                // no allocation, which can be set from its edit page.
+                session()->flash('error', 'The account was created, but its certificate allocation was not saved: '.collect($e->errors())->flatten()->first());
+            }
+        } else {
+            // Package (Organizers and Sub Administrators; every other role stays Permanent).
+            $this->applyPackage($request, $user);
+        }
 
         // Log user creation
         activity('user')
-            ->causedBy(auth()->user())
+            ->causedBy($actor)
             ->performedOn($user)
             ->withProperties([
                 'attributes' => [
                     'name' => $user->name,
                     'email' => $user->email,
                     'role' => $role->name ?? 'N/A',
-                    'status' => $user->status
+                    'status' => $user->status,
+                    'managed_by' => $parent?->id,
                 ]
             ])
             ->log('User created');
+
+        // The personal guide carries this password; it is kept, encrypted, in
+        // the creator's session for a short while and never stored anywhere else.
+        $this->rememberCredentials($user, $password);
 
         // Honours "Email new users a welcome message" on the Notifications tab,
         // which was stored and read by nothing, so the switch did nothing.
@@ -185,7 +290,7 @@ class UserManagementController extends Controller
         if (\App\Models\GlobalConfig::getConfig()->email_new_user_registration ?? false) {
             try {
                 \Illuminate\Support\Facades\Mail::to($user->email)->send(
-                    new \App\Mail\UserWelcome($user, $role->name ?? null, auth()->user()?->name)
+                    new \App\Mail\UserWelcome($user, $role->name ?? null, $actor?->name)
                 );
                 $notice = ' A welcome email was sent to ' . $user->email . '.';
             } catch (\Throwable $e) {
@@ -198,7 +303,7 @@ class UserManagementController extends Controller
             }
         }
 
-        return redirect()->route('user.management')
+        return redirect()->route('user.show', $user->id)
             ->with('success', 'User created successfully!' . $notice);
     }
     
@@ -211,14 +316,19 @@ class UserManagementController extends Controller
     public function show($id)
     {
         // Find the user by ID with their role
-        $user = User::with(['role', 'package'])->findOrFail($id);
-        
-        // Get all roles for displaying
-        $roles = Role::all();
-        
+        $user = User::with(['role', 'package', 'parent'])->findOrFail($id);
+        $actor = auth()->user();
+
+        abort_unless(AccountScope::canViewUser($actor, $user), 403);
+
         return view('settings.user-show', [
             'user' => $user,
-            'roles' => $roles
+            'roles' => Role::all(),
+            'canManage' => AccountScope::canManageUser($actor, $user),
+            'pool' => AccountScope::isSubAdmin($user) ? SubAdminPool::summary($user) : null,
+            'guidePassword' => $this->credentialsFor($user) !== null,
+            'events' => \App\Models\Event::where('user_id', $user->id)->withCount('participants')->latest()->limit(10)->get(),
+            'eventTotal' => \App\Models\Event::where('user_id', $user->id)->count(),
         ]);
     }
     
@@ -232,15 +342,10 @@ class UserManagementController extends Controller
     {
         // Find the user by ID
         $user = User::findOrFail($id);
-        
-        // Get all roles for the dropdown
-        $roles = Role::all();
-        
-        return view('settings.user-edit', [
-            'user' => $user,
-            'roles' => $roles,
-            'packages' => $this->packageOptions($user),
-        ]);
+
+        $this->authorizeManage($user, allowSelf: true);
+
+        return view('settings.user-edit', ['user' => $user] + $this->formData($user));
     }
     
     /**
@@ -254,6 +359,21 @@ class UserManagementController extends Controller
     {
         // Find the user
         $user = User::findOrFail($id);
+        $actor = auth()->user();
+
+        $this->authorizeManage($user, allowSelf: true);
+
+        $isAdmin = AccountScope::isAdministrator($actor);
+
+        // Only an Administrator changes roles and who manages whom.
+        if (! $isAdmin) {
+            $request->merge([
+                'role_id' => $user->role_id ?: optional($user->roles()->first())->id,
+                'parent_id' => $user->parent_id,
+            ]);
+        }
+
+        $generate = $request->boolean('generate_password') && $user->id !== Auth::id();
         
         // Store old values for comparison
         $oldValues = [
@@ -270,8 +390,29 @@ class UserManagementController extends Controller
             'status' => 'required|in:active,inactive,banned',
             
             // Account Settings - password is optional on update
-            'password' => ['nullable', 'confirmed', \App\Support\SecurityPolicy::passwordRule()],
-        ] + $this->packageRules($user));
+            'password' => $generate
+                ? ['nullable']
+                : ['nullable', 'confirmed', \App\Support\SecurityPolicy::passwordRule()],
+        ] + $this->packageRules($user) + $this->managerRules());
+
+        $newRole = Role::findById($request->role_id);
+
+        // A Sub Administrator with Organizers keeps its role until they are moved.
+        if (AccountScope::isSubAdmin($user) && $newRole && $newRole->name !== AccountScope::SUB_ADMIN) {
+            $managed = User::where('parent_id', $user->id)->count();
+
+            if ($managed > 0) {
+                return back()->withInput()->withErrors([
+                    'role_id' => "{$user->name} still manages {$managed} organizer account(s). Move them to another Sub Admin, or remove them from this one, before changing the role.",
+                ]);
+            }
+        }
+
+        $parent = $this->requestedParent($request, $newRole);
+
+        if ($parent && $user->id !== Auth::id()) {
+            $this->precheckAllocation($parent, $request, $user);
+        }
         
         // Update user data
         $userData = [
@@ -303,8 +444,9 @@ class UserManagementController extends Controller
         
         // Update password if provided
         $passwordChanged = false;
-        if ($request->filled('password')) {
-            $userData['password'] = Hash::make($request->password);
+        $newPassword = $generate ? static::temporaryPassword() : ($request->filled('password') ? (string) $request->password : null);
+        if ($newPassword !== null) {
+            $userData['password'] = Hash::make($newPassword);
             // Recorded so password expiry has something to measure against.
             // Without it an administrator resetting a password left the account
             // still counting from whenever it was created.
@@ -314,6 +456,16 @@ class UserManagementController extends Controller
         
         // Update the user
         $user->update($userData);
+
+        // A password set for someone else is temporary (the holder chooses their
+        // own at the next sign-in) unless the administrator untick that.
+        if ($passwordChanged && $user->id !== Auth::id()) {
+            $user->forceFill([
+                'password_must_change' => $generate || ! $isAdmin || $request->boolean('password_must_change'),
+            ])->save();
+
+            $this->rememberCredentials($user, $newPassword);
+        }
         
         // Sync role using Spatie Permission
         $roleChanged = false;
@@ -327,9 +479,10 @@ class UserManagementController extends Controller
 
         // Package. Nothing is written unless the package, start or expiry
         // actually changed (PackageAssignment's no-op rule), and nobody can
-        // change their own package here.
+        // change their own package here. An Organizer under a Sub Administrator
+        // carries its package and gets an allocation instead.
         if ($user->id !== Auth::id()) {
-            $this->applyPackage($request, $user);
+            $this->applyManager($request, $user, $parent, $actor);
         }
         
         // Log user update with changes
@@ -382,7 +535,7 @@ class UserManagementController extends Controller
             ], auth()->user(), $user);
         }
         
-        return redirect()->route('user.management')
+        return redirect()->route($passwordChanged && $user->id !== Auth::id() ? 'user.show' : 'user.management', $passwordChanged && $user->id !== Auth::id() ? $user->id : [])
             ->with('success', 'User updated successfully!');
     }
     
@@ -400,6 +553,14 @@ class UserManagementController extends Controller
         // Don't allow deleting the currently logged in user
         if ($user->id === Auth::id()) {
             return redirect()->back()->with('error', 'You cannot delete your own account.');
+        }
+
+        $this->authorizeManage($user);
+
+        $managed = User::where('parent_id', $user->id)->count();
+
+        if ($managed > 0) {
+            return redirect()->back()->with('error', "{$user->name} still manages {$managed} organizer account(s). Move or delete them first.");
         }
         
         // Store user info before deletion
@@ -423,9 +584,16 @@ class UserManagementController extends Controller
         // everything it owns is kept and can be restored from the Recycle Bin.
         $user->delete();
         
+        if (! empty($user->parent_id)) {
+            \App\Support\CertificateQuota::flush((int) $user->parent_id);
+            AccountScope::flush();
+        }
+
         return redirect()->route('user.management')->with(
             'success',
-            "{$userName} moved to Recycle Bin. The email {$userEmail} stays reserved until the record is permanently deleted from Settings → Global Config → Recycle Bin."
+            AccountScope::isAdministrator(auth()->user())
+                ? "{$userName} moved to Recycle Bin. The email {$userEmail} stays reserved until the record is permanently deleted from Settings → Global Config → Recycle Bin."
+                : "{$userName} was deleted. Certificates it did not use went back to your pool."
         );
     }
     
@@ -453,6 +621,8 @@ class UserManagementController extends Controller
         if ($user->id === Auth::id()) {
             return redirect()->back()->with('error', 'You cannot change your own status.');
         }
+
+        $this->authorizeManage($user);
         
         // Store old status
         $oldStatus = $user->status;
@@ -475,6 +645,399 @@ class UserManagementController extends Controller
         
         return redirect()->back()
             ->with('success', "User status changed to {$status} successfully.");
+    }
+
+    /**
+     * Moves certificates between a Sub Administrator's own balance and its
+     * Organizers (from / to: 0 = the Sub Administrator's own balance).
+     */
+    public function transfer(Request $request, $id)
+    {
+        $subAdmin = User::findOrFail($id);
+        $actor = auth()->user();
+
+        abort_unless(
+            AccountScope::isSubAdmin($subAdmin)
+                && (AccountScope::isAdministrator($actor) || (int) $actor->id === (int) $subAdmin->id),
+            403
+        );
+
+        $data = $request->validate([
+            'from' => ['required', 'integer', 'min:0'],
+            'to' => ['required', 'integer', 'min:0'],
+            'amount' => ['required', 'integer', 'min:1', 'max:'.SubAdminPool::MAX],
+        ]);
+
+        $resolve = function (int $id) use ($subAdmin) {
+            if ($id === 0) {
+                return null;
+            }
+
+            $child = User::where('parent_id', $subAdmin->id)->find($id);
+
+            if (! $child) {
+                throw ValidationException::withMessages(['to' => 'Choose organizers under '.$subAdmin->name.'.']);
+            }
+
+            return $child;
+        };
+
+        $from = $resolve((int) $data['from']);
+        $to = $resolve((int) $data['to']);
+
+        SubAdminPool::transfer($subAdmin, $from, $to, (int) $data['amount'], $actor);
+
+        $mine = (int) $actor->id === (int) $subAdmin->id ? 'your balance' : $subAdmin->name.'\'s balance';
+
+        return redirect()->back()->with('success', sprintf(
+            'Moved %s certificates from %s to %s.',
+            number_format((int) $data['amount']),
+            $from?->name ?? $mine,
+            $to?->name ?? $mine
+        ));
+    }
+
+    /**
+     * The personal Organizer guide: the account's details page followed by the
+     * whole Organizer manual. It carries the password only while the person who
+     * set it still has it in their session (shortly after creating the account
+     * or resetting the password); otherwise use guideReset.
+     */
+    public function guide($id)
+    {
+        $user = User::with(['package', 'parent'])->findOrFail($id);
+        $actor = auth()->user();
+
+        abort_unless(AccountScope::canViewUser($actor, $user), 403);
+
+        $password = AccountScope::canManageUser($actor, $user) ? $this->credentialsFor($user) : null;
+
+        return $this->guideResponse($user, $password, $actor);
+    }
+
+    /**
+     * Sets a new temporary password and downloads the guide that carries it.
+     */
+    public function guideReset(Request $request, $id)
+    {
+        $user = User::with(['package', 'parent'])->findOrFail($id);
+        $actor = auth()->user();
+
+        if ($user->id === Auth::id()) {
+            return redirect()->back()->with('error', 'Change your own password on your profile page.');
+        }
+
+        $this->authorizeManage($user);
+
+        $password = static::temporaryPassword();
+        static::setTemporaryPassword($user, $password);
+
+        \App\Support\SecurityPolicy::audit('password', 'Temporary password set for personal guide', [
+            'target' => $user->email,
+            'ip_address' => $request->ip(),
+        ], $actor, $user);
+
+        \App\Support\SecurityAlert::send('Password reset by administrator', [
+            'Account' => (string) $user->email,
+            'Changed by' => (string) $actor?->email,
+            'IP address' => (string) $request->ip(),
+        ]);
+
+        $this->rememberCredentials($user, $password);
+
+        return $this->guideResponse($user, $password, $actor);
+    }
+
+    private function guideResponse(User $user, ?string $password, ?User $actor)
+    {
+        $pdf = OrganizerGuide::build($user, $password, $actor);
+
+        activity('user')
+            ->causedBy($actor)
+            ->performedOn($user)
+            ->withProperties(['with_password' => $password !== null])
+            ->log('Personal organizer guide downloaded');
+
+        $file = 'Panduan-Penganjur-'.(Str::slug($user->name) ?: 'akaun').'.pdf';
+
+        // Served as a file download (like every other export), from a temporary
+        // file that is removed once sent.
+        $tmp = tempnam(sys_get_temp_dir(), 'guide');
+        file_put_contents($tmp, $pdf);
+
+        return response()->download($tmp, $file, [
+            'Content-Type' => 'application/pdf',
+            'Cache-Control' => 'no-store, private',
+        ])->deleteFileAfterSend(true);
+    }
+
+    /**
+     * Everything the create and edit forms need.
+     *
+     * @return array<string, mixed>
+     */
+    private function formData(?User $user): array
+    {
+        $actor = auth()->user();
+        $isAdmin = AccountScope::isAdministrator($actor);
+
+        $subAdmins = $isAdmin
+            ? User::whereHas('roles', fn ($q) => $q->where('name', AccountScope::SUB_ADMIN))
+                ->where('id', '!=', $user?->id ?? 0)
+                ->orderBy('name')
+                ->get()
+                ->map(fn (User $sub) => [
+                    'id' => $sub->id,
+                    'name' => $sub->name,
+                    'available' => SubAdminPool::available($sub),
+                    'expires' => $sub->package_expires_at ? \App\Support\SystemSettings::date($sub->package_expires_at) : 'Permanent',
+                ])
+            : collect();
+
+        return [
+            'roles' => $isAdmin ? Role::all() : Role::where('name', AccountScope::ORGANIZER)->get(),
+            'packages' => $this->packageOptions($user),
+            'isAdmin' => $isAdmin,
+            'isSubAdmin' => ! $isAdmin && AccountScope::isSubAdmin($actor),
+            'subAdmins' => $subAdmins,
+            'actorPool' => AccountScope::isSubAdmin($actor) ? SubAdminPool::summary($actor) : null,
+        ];
+    }
+
+    /**
+     * @return array<string, list<mixed>>
+     */
+    private function managerRules(): array
+    {
+        return [
+            'parent_id' => ['nullable', 'integer'],
+            'certificate_allocation' => ['nullable', 'integer', 'min:0', 'max:'.SubAdminPool::MAX],
+        ];
+    }
+
+    /**
+     * The Sub Administrator an Organizer is to be placed under, or null.
+     *
+     * @throws ValidationException
+     */
+    private function requestedParent(Request $request, ?Role $role): ?User
+    {
+        if (! $role || $role->name !== AccountScope::ORGANIZER || ! $request->filled('parent_id')) {
+            return null;
+        }
+
+        $parent = User::find((int) $request->input('parent_id'));
+
+        if (! $parent || ! AccountScope::isSubAdmin($parent)) {
+            throw ValidationException::withMessages(['parent_id' => 'Choose a valid Sub Admin.']);
+        }
+
+        return $parent;
+    }
+
+    private function allocationInput(Request $request, User $parent): ?int
+    {
+        if ($request->filled('certificate_allocation')) {
+            return (int) $request->input('certificate_allocation');
+        }
+
+        return SubAdminPool::total($parent) === null ? null : 0;
+    }
+
+    /**
+     * The allocation checks, before anything is saved.
+     *
+     * @throws ValidationException
+     */
+    private function precheckAllocation(User $parent, Request $request, ?User $child = null): void
+    {
+        $amount = $this->allocationInput($request, $parent);
+
+        if ($amount === null) {
+            return;
+        }
+
+        $current = $child && (int) $child->parent_id === (int) $parent->id
+            ? (int) ($child->certificate_quota_override ?? 0)
+            : 0;
+
+        if ($child && (int) $child->parent_id === (int) $parent->id) {
+            $minimum = SubAdminPool::minimum($child);
+
+            if ($amount < $minimum) {
+                throw ValidationException::withMessages(['certificate_allocation' => sprintf(
+                    '%s has already generated %s certificates this period, so the allocation cannot go below %s.',
+                    $child->name,
+                    number_format($minimum),
+                    number_format($minimum)
+                )]);
+            }
+        }
+
+        $available = SubAdminPool::available($parent);
+
+        if ($available !== null && $amount - $current > $available) {
+            throw ValidationException::withMessages(['certificate_allocation' => sprintf(
+                'Only %s certificates are free in the pool of %s.',
+                number_format($available),
+                $parent->name
+            )]);
+        }
+    }
+
+    /**
+     * Package and quota on update: an Organizer under a Sub Administrator gets
+     * its package and an allocation; anyone else the Package field as before.
+     */
+    private function applyManager(Request $request, User $user, ?User $parent, ?User $actor): void
+    {
+        $oldParentId = $user->parent_id ? (int) $user->parent_id : null;
+
+        if ($parent) {
+            if ($oldParentId !== (int) $parent->id) {
+                $previous = $user->only(['parent_id', 'certificate_quota_override', 'certificate_quota_bonus']);
+
+                $this->writeQuietly($user, [
+                    'parent_id' => $parent->id,
+                    'certificate_quota_override' => 0,
+                    'certificate_quota_bonus' => 0,
+                ]);
+                AccountScope::flush();
+                \App\Support\CertificateQuota::flush();
+
+                try {
+                    SubAdminPool::setAllocation($parent, $user, $this->allocationInput($request, $parent), $actor);
+                } catch (ValidationException $e) {
+                    $this->writeQuietly($user, $previous);
+                    AccountScope::flush();
+                    \App\Support\CertificateQuota::flush();
+
+                    throw $e;
+                }
+
+                \App\Support\PaymentLog::activity('Organizer placed under sub administrator', [
+                    'user_id' => $user->id,
+                    'old_parent_id' => $oldParentId,
+                    'parent_id' => $parent->id,
+                ], $user, $actor);
+            } else {
+                SubAdminPool::setAllocation($parent, $user, $this->allocationInput($request, $parent), $actor);
+            }
+
+            SubAdminPool::syncPackage($user, $parent);
+
+            return;
+        }
+
+        if ($oldParentId !== null) {
+            // Taken out from under its Sub Administrator: it keeps the dates it
+            // had and becomes an ordinary Organizer again.
+            $this->writeQuietly($user, ['parent_id' => null, 'package_source' => 'admin']);
+            AccountScope::flush();
+            \App\Support\CertificateQuota::flush();
+
+            \App\Support\PaymentLog::activity('Organizer removed from sub administrator', [
+                'user_id' => $user->id,
+                'old_parent_id' => $oldParentId,
+            ], $user, $actor);
+        }
+
+        $this->applyPackage($request, $user);
+    }
+
+    /**
+     * @param  array<string, mixed>  $values
+     */
+    private function writeQuietly(User $user, array $values): void
+    {
+        $user->disableLogging();
+
+        try {
+            $user->forceFill($values)->save();
+        } finally {
+            $user->enableLogging();
+        }
+    }
+
+    private function authorizeManage(User $user, bool $allowSelf = false): void
+    {
+        $actor = auth()->user();
+
+        abort_unless(
+            AccountScope::canManageUser($actor, $user) || ($allowSelf && (int) $user->id === (int) $actor?->id),
+            403
+        );
+    }
+
+    /**
+     * Gives the account a temporary password: the holder must choose their own
+     * at the next sign-in. Two saves, because any save that changes the
+     * password clears the flag (User::booted), and the flag may already be set.
+     */
+    public static function setTemporaryPassword(User $user, string $password): void
+    {
+        $user->forceFill([
+            'password' => Hash::make($password),
+            'password_changed_at' => now(),
+        ])->save();
+
+        $user->forceFill(['password_must_change' => true])->save();
+    }
+
+    /**
+     * A readable temporary password that meets the Security policy: groups of
+     * letters and digits without look-alike characters, joined by hyphens.
+     */
+    public static function temporaryPassword(): string
+    {
+        $upper = 'ABCDEFGHJKMNPQRSTUVWXYZ';
+        $lower = 'abcdefghjkmnpqrstuvwxyz';
+        $digits = '23456789';
+        $pick = fn (string $set) => $set[random_int(0, strlen($set) - 1)];
+
+        $length = max(12, \App\Support\SecurityPolicy::minPasswordLength());
+        $groups = (int) ceil($length / 4);
+
+        do {
+            $parts = [];
+
+            for ($g = 0; $g < $groups; $g++) {
+                $parts[] = $pick($upper).$pick($lower).$pick($lower).$pick($digits);
+            }
+
+            $password = implode('-', $parts);
+        } while (strlen(str_replace('-', '', $password)) < $length - 3);
+
+        return $password;
+    }
+
+    /**
+     * Keeps a password the current user just set for someone, encrypted, in
+     * their own session for 30 minutes, so the personal guide can carry it.
+     */
+    private function rememberCredentials(User $user, string $password): void
+    {
+        session()->put('guide_credentials.'.$user->id, [
+            'password' => Crypt::encryptString($password),
+            'until' => now()->addMinutes(30)->getTimestamp(),
+        ]);
+    }
+
+    private function credentialsFor(User $user): ?string
+    {
+        $entry = session('guide_credentials.'.$user->id);
+
+        if (! is_array($entry) || ($entry['until'] ?? 0) < now()->getTimestamp()) {
+            session()->forget('guide_credentials.'.$user->id);
+
+            return null;
+        }
+
+        try {
+            return Crypt::decryptString((string) $entry['password']);
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /**

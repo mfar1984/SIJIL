@@ -30,9 +30,10 @@ class ParticipantsController extends Controller
         // still saw them.
         $query = Participant::with(['event' => fn($q) => $q->withTrashed()]);
 
-        // For non-Administrator users, filter by their events
+        // Everyone but an Administrator sees the participants of the events they
+        // may see: their own, and for a Sub Admin those of its Organizers (read-only).
         if (!auth()->user()->hasRole('Administrator')) {
-            $userEvents = Event::withTrashed()->where('user_id', auth()->id())->pluck('id');
+            $userEvents = \App\Support\AccountScope::scope(Event::withTrashed(), auth()->user())->pluck('id');
             $query->whereIn('event_id', $userEvents);
         }
 
@@ -77,7 +78,7 @@ class ParticipantsController extends Controller
         if (auth()->user()->hasRole('Administrator')) {
             $events = Event::orderBy('name')->get();
         } else {
-            $events = Event::where('user_id', auth()->id())->orderBy('name')->get();
+            $events = \App\Support\AccountScope::scope(Event::query(), auth()->user())->orderBy('name')->get();
         }
 
         return view('participants', [
@@ -253,8 +254,9 @@ class ParticipantsController extends Controller
     {
         $participant = Participant::with('event')->findOrFail($id);
 
-        // Check if the user has permission to view this participant
-        if (!$this->canAccessParticipant($participant)) {
+        // Check if the user has permission to view this participant (a Sub Admin
+        // may view, read-only, the participants of its Organizers' events)
+        if (!\App\Support\AccountScope::canView(auth()->user(), Event::withTrashed()->whereKey($participant->event_id)->value('user_id'))) {
             return redirect()->route('participants')
                 ->with('error', 'You do not have permission to view this participant.');
         }
@@ -497,9 +499,10 @@ class ParticipantsController extends Controller
         // Same trashed-event handling as index(), so the export matches the page.
         $query = Participant::with(['event' => fn($q) => $q->withTrashed()]);
 
-        // For non-Administrator users, filter by their events
+        // Everyone but an Administrator sees the participants of the events they
+        // may see: their own, and for a Sub Admin those of its Organizers (read-only).
         if (!auth()->user()->hasRole('Administrator')) {
-            $userEvents = Event::withTrashed()->where('user_id', auth()->id())->pluck('id');
+            $userEvents = \App\Support\AccountScope::scope(Event::withTrashed(), auth()->user())->pluck('id');
             $query->whereIn('event_id', $userEvents);
         }
 

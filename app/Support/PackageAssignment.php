@@ -10,8 +10,10 @@ use Illuminate\Support\Carbon;
 /**
  * Applies the Package field of User Management to an account.
  *
- * Only an Organizer can hold a package; any other role, Administrator included,
- * is made Permanent whatever was posted.
+ * Only an Organizer or a Sub Administrator can hold a package; any other role,
+ * Administrator included, is made Permanent whatever was posted. An Organizer
+ * under a Sub Administrator is never changed here: it carries the Sub
+ * Administrator's package (SubAdminPool::syncPackage).
  *
  * No-op rule: when the posted package and the posted start and expiry dates
  * (calendar days, app timezone) equal what is stored, nothing is written,
@@ -31,7 +33,11 @@ class PackageAssignment
     {
         $user->unsetRelation('roles');
 
-        if (! $user->hasRole(self::ROLE)) {
+        if (AccountScope::isManaged($user)) {
+            return null;
+        }
+
+        if (! $user->hasRole(self::ROLE) && ! $user->hasRole(AccountScope::SUB_ADMIN)) {
             $package = null;
         }
 
@@ -136,6 +142,11 @@ class PackageAssignment
         // was waiting for it (a bounded batch; the hourly command does the rest).
         CertificateQuota::flush($user->id);
         \App\Services\PendingCertificateReleaser::afterQuotaIncrease($user, 'package changed by administrator');
+
+        // The Organizers under a Sub Administrator expire with it.
+        if (AccountScope::isSubAdmin($user)) {
+            SubAdminPool::syncChildren($user);
+        }
     }
 
     /**

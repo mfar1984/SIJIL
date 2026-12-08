@@ -208,6 +208,7 @@
                                            class="p-1 bg-blue-50 rounded hover:bg-blue-100 border border-blue-100" title="View details">
                                             <span class="material-icons-outlined text-primary-DEFAULT text-xs">visibility</span>
                                         </a>
+                                        @if($row['own'] ?? true)
                                         @can('attendance_reports.delete')
                                             <form method="POST" action="{{ route('reports.attendance.delete', $row['id']) }}"
                                                   onsubmit="return confirm('Delete this session and its check-in records? This cannot be undone.')"
@@ -219,6 +220,7 @@
                                                 </button>
                                             </form>
                                         @endcan
+                                        @endif
                                     </div>
                                 </td>
                             </tr>

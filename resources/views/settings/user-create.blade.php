@@ -180,7 +180,7 @@
                                         >
                                             <option value="">Select Role</option>
                                             @foreach($roles as $role)
-                                                <option value="{{ $role->id }}" {{ old('role_id') == $role->id ? 'selected' : '' }}>{{ $role->name }}</option>
+                                                <option value="{{ $role->id }}" {{ (old('role_id') == $role->id || $roles->count() === 1) ? 'selected' : '' }}>{{ $role->name }}</option>
                                             @endforeach
                                         </select>
                                     </div>
@@ -761,8 +761,31 @@
                     <div class="p-4">
                         <div class="space-y-3">
                             <!-- Package (Organizers only) -->
+                            @include('settings.partials.user-manager-fields', ['user' => null])
+
                             @include('settings.partials.user-package-fields', ['packages' => $packages, 'user' => null])
 
+                            <!-- Password option -->
+                            <div class="space-y-3" x-data="{ generate: {{ old('generate_password') ? 'true' : 'false' }} }">
+                            <div class="flex flex-col md:flex-row md:items-start gap-3">
+                                <span class="text-xs font-medium text-gray-700 md:w-40 pt-1">Password Option</span>
+                                <div class="flex-1 space-y-1.5">
+                                    <label class="flex items-center gap-2 text-xs text-gray-700">
+                                        <input type="checkbox" name="generate_password" value="1" x-model="generate" class="rounded border-gray-300 text-primary-DEFAULT">
+                                        Generate a temporary password
+                                    </label>
+                                    @if($isAdmin)
+                                    <label class="flex items-center gap-2 text-xs text-gray-700">
+                                        <input type="checkbox" name="password_must_change" value="1" @checked(old('password_must_change', '1')) class="rounded border-gray-300 text-primary-DEFAULT">
+                                        Ask for a new password at the first sign-in
+                                    </label>
+                                    @else
+                                    <p class="text-[11px] text-gray-500">The organizer is asked to choose a new password at the first sign-in.</p>
+                                    @endif
+                                    <p class="text-[11px] text-gray-500">After saving, download the Personal Organizer Guide from the account page within 30 minutes: it contains the sign-in details and the password.</p>
+                                </div>
+                            </div>
+                            
                             <!-- Password -->
                             <div class="flex flex-col md:flex-row md:items-center gap-3">
                                 <label for="password" class="text-xs font-medium text-gray-700 md:w-40 flex items-center gap-1">
@@ -783,9 +806,9 @@
                                         <input 
                                             type="password" 
                                             name="password" 
-                                            id="password" 
+                                            id="password" :disabled="generate" 
                                             class="w-full h-9 text-xs border-gray-300 rounded px-3 focus:border-primary-light focus:ring focus:ring-primary-light focus:ring-opacity-50" 
-                                            required
+                                            :required="!generate"
                                         >
                                     </div>
                                 </div>
@@ -811,12 +834,13 @@
                                         <input 
                                             type="password" 
                                             name="password_confirmation" 
-                                            id="password_confirmation" 
+                                            id="password_confirmation" :disabled="generate" 
                                             class="w-full h-9 text-xs border-gray-300 rounded px-3 focus:border-primary-light focus:ring focus:ring-primary-light focus:ring-opacity-50" 
-                                            required
+                                            :required="!generate"
                                         >
                                     </div>
                                 </div>
+                            </div>
                             </div>
                         </div>
                     </div>

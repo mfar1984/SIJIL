@@ -105,7 +105,13 @@
                     <tbody class="divide-y divide-gray-100">
                         @foreach($events as $event)
                             <tr class="text-xs hover:bg-gray-50">
-                                <td class="py-3 px-4 font-medium">{{ $event->name }}</td>
+                                @php($ownRow = \App\Support\AccountScope::canManage(auth()->user(), $event->user_id))
+                                <td class="py-3 px-4 font-medium">
+                                    {{ $event->name }}
+                                    @unless($ownRow)
+                                        <div class="text-[11px] font-normal text-gray-500">{{ optional(\App\Models\User::withTrashed()->find($event->user_id))->name }} · view only</div>
+                                    @endunless
+                                </td>
                                 <td class="py-3 px-4">{{ $event->organizer }}</td>
                                 <td class="py-3 px-4">{{ \Carbon\Carbon::parse($event->start_date)->format('d M Y') }} {{ $event->start_time ? '- ' . substr($event->start_time, 0, 5) : '' }}</td>
                                 <td class="py-3 px-4">{{ \Carbon\Carbon::parse($event->end_date)->format('d M Y') }} {{ $event->end_time ? '- ' . substr($event->end_time, 0, 5) : '' }}</td>
@@ -123,6 +129,7 @@
                                 <td class="py-3 px-4">
                                     <div class="flex justify-center space-x-2">
                                         <!-- Registration Options Dropdown -->
+                                        @if($ownRow)
                                         <div class="relative" x-data="{ registrationDropdownOpen{{ $event->id }}: false }">
                                             <button @click="registrationDropdownOpen{{ $event->id }} = !registrationDropdownOpen{{ $event->id }}" class="p-1 bg-purple-50 rounded hover:bg-purple-100 border border-purple-100" title="Registration Options">
                                                 <span class="material-icons-outlined text-purple-600 text-xs">format_list_bulleted</span>
@@ -140,10 +147,12 @@
                                                 </div>
                                             </div>
                                         </div>
+                                        @endif
                                         
                                         <a href="{{ route('event.show', $event->id) }}" class="p-1 bg-blue-50 rounded hover:bg-blue-100 border border-blue-100" title="View">
                                             <span class="material-icons-outlined text-blue-600 text-xs">visibility</span>
                                         </a>
+                                        @if($ownRow)
                                         @can('events.update')
                                         <a href="{{ route('event.edit', $event->id) }}" class="p-1 bg-yellow-50 rounded hover:bg-yellow-100 border border-yellow-100" title="Edit">
                                             <span class="material-icons-outlined text-yellow-700 text-xs">edit</span>
@@ -158,6 +167,7 @@
                                             </button>
                                         </form>
                                         @endcan
+                                        @endif
                                     </div>
                                 </td>
                             </tr>

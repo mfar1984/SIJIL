@@ -19,10 +19,14 @@ class ReportsCertificateController extends Controller
      *
      * Administrators see everything; an organizer sees the events it owns.
      */
-    private function scopedEventIds(): array
+    private function scopedEventIds(bool $manage = false): array
     {
+        // Viewing: a Sub Admin also sees its Organizers' events. Changing
+        // (delete, resend): only the owner's own events.
         return Event::when(! auth()->user()->hasRole('Administrator'),
-            fn ($q) => $q->where('user_id', auth()->id())
+            fn ($q) => $manage
+                ? $q->where('user_id', auth()->id())
+                : \App\Support\AccountScope::scope($q, auth()->user())
         )->pluck('id')->all();
     }
 
@@ -82,7 +86,7 @@ class ReportsCertificateController extends Controller
         $eventIds = $this->scopedEventIds();
 
         $certificates = $this->filteredQuery($request, $eventIds)
-            ->with(['event:id,name', 'participant:id,name,email', 'template:id,name'])
+            ->with(['event:id,name,user_id', 'participant:id,name,email', 'template:id,name'])
             ->orderByDesc('generated_at')
             ->paginate(\App\Support\SystemSettings::perPage($request, 10))
             ->withQueryString();
@@ -151,7 +155,7 @@ class ReportsCertificateController extends Controller
         $eventIds = $this->scopedEventIds();
 
         $certificates = $this->filteredQuery($request, $eventIds)
-            ->with(['event:id,name', 'participant:id,name,email', 'template:id,name'])
+            ->with(['event:id,name,user_id', 'participant:id,name,email', 'template:id,name'])
             ->orderByDesc('generated_at')
             ->get();
 
@@ -190,10 +194,10 @@ class ReportsCertificateController extends Controller
      * only after loading the row. Scoping the lookup itself means a certificate the
      * caller may not see simply does not resolve.
      */
-    private function findCertificate($id, array $relations = []): Certificate
+    private function findCertificate($id, array $relations = [], bool $manage = false): Certificate
     {
         return Certificate::with($relations)
-            ->whereIn('event_id', $this->scopedEventIds())
+            ->whereIn('event_id', $this->scopedEventIds($manage))
             ->where(function ($q) use ($id) {
                 $q->where('certificate_number', $id);
 
@@ -236,7 +240,7 @@ class ReportsCertificateController extends Controller
      */
     public function destroy(Request $request, $id)
     {
-        $certificate = $this->findCertificate($id, ['event']);
+        $certificate = $this->findCertificate($id, ['event'], true);
 
         // The certificate keeps counting against the organizer's quota unless an
         // Administrator returns it here, with a reason (see CertificateQuota).
@@ -277,7 +281,7 @@ class ReportsCertificateController extends Controller
      */
     public function sendEmail(Request $request, $id)
     {
-        $certificate = $this->findCertificate($id, ['participant', 'event', 'template']);
+        $certificate = $this->findCertificate($id, ['participant', 'event', 'template'], true);
 
         if (\App\Support\PackageAccess::eventSuspended($certificate->event)) {
             return response()->json(['success' => false, 'message' => \App\Support\PackageAccess::SUSPENDED_MESSAGE], 403);

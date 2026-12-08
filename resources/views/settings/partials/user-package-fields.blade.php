@@ -26,7 +26,17 @@
     $quotaSummary = $editing ? \App\Support\CertificateQuota::summary($user) : null;
 @endphp
 
-@if($editingSelf)
+@if($isSubAdmin ?? false)
+    {{-- A Sub Admin never sets packages: its Organizers carry its own. --}}
+    @php($ownExpiry = auth()->user()->package_expires_at)
+    <div class="flex flex-col md:flex-row md:items-center gap-3">
+        <span class="text-xs font-medium text-gray-700 md:w-40">Package</span>
+        <div class="flex-1 text-xs text-gray-700">
+            Same as yours: {{ $ownExpiry ? 'expires '.\App\Support\SystemSettings::date($ownExpiry) : 'Permanent (no expiry)' }}.
+            <p class="text-[11px] text-gray-500 mt-1">Organizers under you always expire on the same day as your account and are renewed with it.</p>
+        </div>
+    </div>
+@elseif($editingSelf)
     <div class="flex flex-col md:flex-row md:items-center gap-3">
         <span class="text-xs font-medium text-gray-700 md:w-40">Package</span>
         <div class="flex-1 text-xs text-gray-700">
@@ -63,7 +73,7 @@
         </label>
         <div class="flex-1">
             <template x-if="!isOrganizer">
-                <p class="text-xs text-gray-600 h-9 flex items-center">Permanent (no expiry). Packages apply to the Organizer role only.</p>
+                <p class="text-xs text-gray-600 h-9 flex items-center" x-text="managed ? 'Same as its Sub Admin: the account expires and is renewed together with the Sub Admin.' : 'Permanent (no expiry). Packages apply to the Organizer and Sub Administrator roles only.'"></p>
             </template>
             <div x-show="isOrganizer">
                 <select name="package_id" id="package_id" x-model="packageId" @change="recalculate()" :disabled="!isOrganizer"
@@ -163,13 +173,22 @@
             expiry: initial.expiry,
             today: initial.today,
             isOrganizer: false,
+            managed: false,
 
             init() {
                 const role = document.getElementById('role');
                 const read = () => {
                     const option = role ? role.options[role.selectedIndex] : null;
-                    this.isOrganizer = !!option && option.value !== '' && option.text.trim() === 'Organizer';
+                    const name = option ? option.text.trim() : '';
+                    // Organizers and Sub Admins hold packages; an Organizer placed
+                    // under a Sub Admin carries the Sub Admin's package instead.
+                    this.isOrganizer = !!option && option.value !== '' && (name === 'Organizer' || name === 'Sub Administrator') && !this.managed;
                 };
+
+                window.addEventListener('user-managed-changed', (e) => {
+                    this.managed = !!e.detail.managed;
+                    read();
+                });
 
                 read();
 
